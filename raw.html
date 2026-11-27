@@ -48,7 +48,22 @@ label.l{font-size:12px;color:var(--muted)}
 .chip{font-family:var(--f-mono);font-size:11px;padding:1px 7px;border-radius:99px;background:var(--raised);color:var(--muted);white-space:nowrap;margin-left:6px}
 .chip.on{background:rgba(84,222,147,.14);color:var(--ok)} .chip.sim{background:rgba(255,194,78,.14);color:var(--warn)} .chip.rec{background:rgba(255,90,95,.16);color:var(--bad)}
 .plots{position:relative}
+/* both feet side by side: left column, right column, matching rows (acc next to acc) */
+.plots.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:14px}
+@media (max-width:560px){ .plots.two{grid-template-columns:minmax(0,1fr)} }
+.col{min-width:0}
+.colh{font-family:var(--f-display);font-weight:600;font-size:14px;border-bottom:2px solid var(--line);padding-bottom:2px;margin-top:4px}
+.colh.L{color:var(--left);border-bottom-color:var(--left)} .colh.R{color:var(--right);border-bottom-color:var(--right)}
 .panel{margin-bottom:6px}
+.recst{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:8px;margin-bottom:10px}
+.rs{border:1px solid var(--line);border-left:3px solid var(--line);border-radius:8px;padding:8px 10px}
+.rs.L{border-left-color:var(--left)} .rs.R{border-left-color:var(--right)}
+.rs .big{font-family:var(--f-mono);font-size:18px;font-weight:500} .rs .k{font-family:var(--f-mono);font-size:12px;color:var(--muted)}
+.rs.on{background:rgba(255,90,95,.08)} .rs.on .big{color:var(--bad)}
+.empty.sm{padding:6px 0;text-align:left}
+#seslist table{width:100%;border-collapse:collapse;font-size:13px;margin-top:10px}
+#seslist th,#seslist td{padding:4px 8px;text-align:right;border-bottom:1px solid var(--line)} #seslist th{font-weight:500;color:var(--muted);font-size:12px}
+#seslist td{font-family:var(--f-mono)} #seslist th:first-child,#seslist td:first-child{text-align:left}
 .ph{display:flex;justify-content:space-between;align-items:baseline;gap:8px;font-size:12px;color:var(--muted);margin:6px 0 2px}
 .ph .t{font-weight:500} .ph .t.L{color:var(--left)} .ph .t.R{color:var(--right)}
 .vals{font-family:var(--f-mono);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -91,17 +106,24 @@ input[type=file]{display:none}
   <div class="note" id="note"></div>
 </div>
 
-<div class="card">
-  <h2>Pods</h2>
+<div class="card" id="recCard">
+  <h2>Record</h2>
+  <div class="recst" id="recst"><div class="empty sm">Connect a pod (or start the demo) to record.</div></div>
   <div class="row">
-    <button class="btn rec" id="rec">Record on pod(s)</button>
-    <button class="btn" id="stop">Stop</button>
+    <button class="btn rec" id="rec">Record on the pods</button>
+    <label class="l" for="dur">Length</label>
+    <select id="dur"><option value="0">until stopped</option><option value="30">30 s</option><option value="60">1 min</option><option value="120">2 min</option><option value="180">3 min</option><option value="300">5 min</option></select>
+  </div>
+  <div class="row">
+    <button class="btn" id="sync">Sync flash</button>
     <button class="btn" id="mark">Mark</button>
-    <button class="btn" id="list">List</button>
-    <button class="btn" id="erase">Erase…</button>
+    <span class="sep"></span>
+    <button class="btn" id="list">Recordings on the pods</button>
+    <button class="btn" id="erase">Erase the pods' memory…</button>
     <button class="btn" id="stat">Status</button>
   </div>
-  <p class="what">Recording goes to each pod's own memory at the full rate (~405 / 430 Hz). The live plot gets every 4th sample (~100 Hz), best effort. Download a recording over USB: <b>python tools\krec.py pull COMx n</b>.</p>
+  <div id="seslist"></div>
+  <p class="what"><b>Record on the pods</b> writes every sample at the full rate (~405 / 430 Hz) to each pod's own 2 MB memory: about 5½ minutes per pod, no phone needed. The plots here get every 4th sample, best effort. Start both, then <b>stomp three times</b>, so the two files can be lined up; stomp again before you stop. <b>Sync flash</b> flashes the right pod's LED ring for the video (the left pod has none). Download over USB: <b>python tools\krec.py pull COMx n</b>.</p>
 </div>
 
 <div class="card">
@@ -175,7 +197,9 @@ class Series{
 function newPod(side){
   return {side, src:null, name:"", dev:null, nusRx:null, queue:Promise.resolve(), txBuf:"",
           s:null, nch:1, pins:[1], aLsb:0.000488, gLsb:0.070, rate:416, vbat:0, rec:false, fw:"", chip:"",
-          anchorT:0, anchorN:-1, firstT:0, firstN:-1, lastN:-1, pkts:0, lostLive:0, marks:[], file:null, baseT:0};
+          anchorT:0, anchorN:-1, firstT:0, firstN:-1, lastN:-1, pkts:0, lostLive:0, marks:[], file:null, baseT:0,
+          // recorder state, from the pod's own replies
+          recSes:0, recT0:null, recFor:0, freeS:null, freeKB:null, saved:null, sessions:[], listing:false, erasing:false, recMsg:""};
 }
 const pods={L:newPod("L"), R:newPod("R")};
 let offsetS=0;                                 // added to the right foot's file times
@@ -225,14 +249,30 @@ function onText(p,e){
   let k;
   while((k=p.txBuf.indexOf("\n"))>=0){
     const line=p.txBuf.slice(0,k).trim(); p.txBuf=p.txBuf.slice(k+1);
-    if(!line) continue;
-    log(WORD[p.side]+": "+line.replace(/^# ?/,""));
-    if(/rec flash session \d+ started/.test(line) || /^# rec RECORDING/.test(line)) p.rec=true;
-    if(/rec flash session \d+ saved/.test(line) || /^# rec idle/.test(line) || /flash full - session closed/.test(line)) p.rec=false;
-    let m=line.match(/^# raw-r1\s+(\S+)\s+chip ([0-9A-F]+)/); if(m){ p.fw="raw-r1"; p.chip=m[2]; }
-    m=line.match(/rate=([\d.]+) Hz/); if(m && p.firstN<0) p.rate=+m[1];
-    paintPods();
+    if(line) podLine(p,line);
   }
+}
+/* One line of text from a pod (or the demo): the log, and the recorder state
+   the Record panel shows. The patterns are the raw recorder's own replies. */
+function podLine(p,line){
+  log(WORD[p.side]+": "+line.replace(/^# ?/,""));
+  let m;
+  if((m=line.match(/rec flash session (\d+) started, room for ~(\d+) s/))){ p.rec=true; p.recSes=+m[1]; p.recT0=now(); p.freeS=+m[2]; p.saved=null; p.recMsg=""; }
+  else if((m=line.match(/rec flash session (\d+) saved: (\d+) KB, (\d+) B lost(?:, (\d+) samples missed)?/))){
+    p.rec=false; p.recT0=null; p.saved={ses:+m[1], kb:+m[2], lost:+m[3], missed:m[4]!==undefined?+m[4]:null}; p.freeS=null; p.listed=false; askRec(p); }
+  else if((m=line.match(/^# rec RECORDING session (\d+).*~(\d+) s free/))){ if(!p.rec){ p.rec=true; p.recT0=p.recT0||null; } p.recSes=+m[1]; p.freeS=+m[2]; }
+  else if((m=line.match(/^# rec idle .*~(\d+) s free/))){ if(p.rec){ p.rec=false; p.recT0=null; } p.freeS=+m[1]; }
+  else if(/flash full/.test(line)){ p.rec=false; p.recT0=null; p.recMsg="memory full: download, then erase"; }
+  else if((m=line.match(/^# session (\d+): (\d+) KB \(~(\d+) s\)(.*recording)?/))){
+    if(!p.listing){ p.sessions=[]; p.listing=true; } p.sessions.push({ses:+m[1], kb:+m[2], s:+m[3], open:!!m[4]}); }
+  else if((m=line.match(/^# (\d+) session\(s\), (\d+) KB free/))){ if(!p.listing) p.sessions=[]; p.listing=false; p.freeKB=+m[2]; p.listed=true; }
+  else if(/erasing the flash/.test(line)){ p.erasing=true; p.sessions=[]; }
+  else if(/flash erased/.test(line)){ p.erasing=false; p.sessions=[]; p.saved=null; p.listed=false; p.freeS=null; p.recMsg="memory erased"; askRec(p); }
+  else if((m=line.match(/^# rec: (.*)/))){ p.recMsg=m[1]; note(NAMES[p.side]+": "+m[1],"warn"); }
+  if((m=line.match(/^# raw-r1\s+(\S+)\s+chip ([0-9A-F]+)/))){ p.fw="raw-r1"; p.chip=m[2]; }
+  if((m=line.match(/rate=([\d.]+) Hz/)) && p.firstN<0) p.rate=+m[1];
+  if((m=line.match(/^# battery (\d+) mV/))) p.vbat=+m[1];
+  paintPods();
 }
 
 /* ======================= Bluetooth ======================= */
@@ -422,6 +462,8 @@ function startDemo(){
   for(const p of Object.values(pods)){ if(p.dev){ try{ p.dev.gatt.disconnect(); }catch(e){} } Object.assign(p,newPod(p.side),{src:"demo", name:NAMES[p.side]+" (simulated)", fw:"raw-r1 (demo)"}); p.rate=DEMO_RATE[p.side]; p.vbat=3950; }
   demo.on=true; demo.t0=now(); demo.n={L:1,R:1}; follow=true; viewEnd=null;
   demo.timer=setInterval(demoTick,40);
+  for(const s of ["L","R"]) demoPod[s]={ses:[], next:1, t0:0, stopT:0, marks:0};
+  demoCmd("s");                                        // as on connect: the pods' status
   note("Demo: two simulated pods (still, 3 stomps, walking, jogging). Not a pod.","warn"); layout();
 }
 function stopDemo(){ clearInterval(demo.timer); demo.on=false; for(const p of Object.values(pods)) if(p.src==="demo") Object.assign(p,newPod(p.side)); layout(); }
@@ -456,14 +498,44 @@ function demoTick(){
     }
   }
 }
-function demoCmd(text){
-  if(text==="Rf"){ demo.rec=true; pods.L.rec=pods.R.rec=true; log("demo: rec flash session 1 started (simulated)"); }
-  else if(text==="Rf0"){ demo.rec=false; pods.L.rec=pods.R.rec=false; log("demo: rec flash session 1 saved (simulated)"); }
-  else if(text==="Rm"){ for(const p of Object.values(pods)) if(p.s && p.s.len) p.marks.push(p.s.cols.t[p.s.len-1]); log("demo: mark"); dirty=true; }
-  else log("demo: "+text+" (nothing to do in the demo)");
-  note("Demo: '"+text+"' sent to the simulated pods.","warn");
+/* after a save or an erase: ask the pod how much room it has now (R) */
+function askRec(p){ if(p.src==="demo") setTimeout(()=>demoOne(p.side,"R"),50); else sendText(p,"R"); }
+/* the simulated pods answer with the raw recorder's own text lines, so the
+   Record panel reads them exactly as it reads a pod */
+const demoPod={L:{ses:[], next:1, t0:0, stopT:0, marks:0}, R:{ses:[], next:1, t0:0, stopT:0, marks:0}};
+const DEMO_BPS={L:6560, R:6200}, DEMO_KB=2044;
+function demoUsedKB(d){ return d.ses.reduce((a,x)=>a+x.kb,0); }
+function demoSay(side,line){ podLine(pods[side],line); }
+function demoStop(side){
+  const d=demoPod[side]; if(!d.t0) return;
+  const s=Math.max(1,now()-d.t0), kb=Math.round(s*DEMO_BPS[side]/1024);
+  d.ses.push({ses:d.next, kb, s:Math.round(s)}); d.t0=0; d.stopT=0;
+  demoSay(side,"# rec flash session "+d.next+" saved: "+kb+" KB, 0 B lost, 0 samples missed"); d.next++;
+}
+function demoCmd(text){ for(const side of ["L","R"]) demoOne(side,text); paintPods(); }
+function demoOne(side,text){
+  {
+    const d=demoPod[side], p=pods[side];
+    let m;
+    if((m=text.match(/^Rf(\d*)$/)) && m[1]!=="0"){
+      if(d.t0){ demoSay(side,"# rec: flash already recording"); return; }
+      d.t0=now(); d.stopT=m[1]?d.t0+(+m[1]):0;
+      demoSay(side,"# rec flash session "+d.next+" started, room for ~"+Math.round((DEMO_KB-demoUsedKB(d))*1024/DEMO_BPS[side])+" s");
+    } else if(text==="Rf0"||text==="Rx") demoStop(side);
+    else if(text==="Rm"){ d.marks++; if(p.s && p.s.len){ p.marks.push(p.s.cols.t[p.s.len-1]); dirty=true; } demoSay(side,"# mark "+d.marks); }
+    else if(text==="Rs") demoSay(side,"# sync burst");
+    else if(text==="Rl"){ for(const x of d.ses) demoSay(side,"# session "+x.ses+": "+x.kb+" KB (~"+x.s+" s), sector 1");
+      if(d.t0) demoSay(side,"# session "+d.next+": "+Math.round((now()-d.t0)*DEMO_BPS[side]/1024)+" KB (~"+Math.round(now()-d.t0)+" s), sector 1 - recording");
+      demoSay(side,"# "+(d.ses.length+(d.t0?1:0))+" session(s), "+(DEMO_KB-demoUsedKB(d))+" KB free"); }
+    else if(text==="RE"){ if(d.t0){ demoSay(side,"# rec: busy (recording or download) - stop first"); return; }
+      demoSay(side,"# erasing the flash..."); setTimeout(()=>{ d.ses=[]; d.next=1; demoSay(side,"# flash erased"); },1200); }
+    else if(text==="s" || text==="R"){ if(text==="s"){ demoSay(side,"# raw-r1  "+NAMES[side]+" (simulated)  chip 0000000000000000  WHO_AM_I 0x6A ok  INT1 yes");
+      demoSay(side,"# battery 3950 mV (75 %)  VDD 3300 mV"); }
+      demoSay(side,"# rec "+(d.t0?"RECORDING session "+d.next:"idle session "+(d.next-1))+"  flash ok "+demoUsedKB(d)+"/2048 KB used, ~"+Math.round((DEMO_KB-demoUsedKB(d))*1024/DEMO_BPS[side])+" s free  lost 0 B  stage max 540 B"); }
+  }
   paintPods();
 }
+setInterval(()=>{ if(!demo.on) return; for(const side of ["L","R"]){ const d=demoPod[side]; if(d.t0 && d.stopT && now()>=d.stopT) demoStop(side); } },250);
 
 /* ======================= view: window, panning, zoom ======================= */
 let viewLen=10, viewEnd=null, follow=true, frozen=false, cursorT=null, dirty=true;
@@ -482,19 +554,24 @@ function viewRange(){
 function setWindow(len){ const [a,b]=viewRange(); if(len>0 && viewLen>0){ const c=cursorT!==null&&cursorT>a&&cursorT<b?cursorT:(a+b)/2; viewEnd=c+len*((b-c)/(b-a)); } else viewEnd=b; viewLen=len; dirty=true; }
 
 /* ======================= layout and drawing ======================= */
-let panels=[];
+let panels=[], rowRange={};
 function layout(){
   const host=$("plots"); host.innerHTML=""; panels=[];
   const active=["L","R"].filter(s=>pods[s].s || pods[s].dev || pods[s].src==="demo");
+  host.className="plots";
   if(!active.length){ host.innerHTML='<div class="empty">Connect a pod, open recordings, or start the demo.</div>'; paintPods(); return; }
+  // both feet side by side: a column per foot, the same rows in each (acc next to acc)
+  if(active.length===2) host.className="plots two";
   for(const side of active){
-    const p=pods[side];
+    const p=pods[side], colEl=document.createElement("div");
+    colEl.className="col"; colEl.innerHTML='<div class="colh '+side+'">'+(side==="L"?"Left":"Right")+"</div>";
+    host.appendChild(colEl);
     const kinds=[["a","acceleration (g)"],["g","gyro (°/s)"]];
     if((p.s?p.s.nch:p.nch)>0) kinds.push(["f","pressure (counts)"]);
     for(const [k,title] of kinds){
       const d=document.createElement("div"); d.className="panel";
-      d.innerHTML='<div class="ph"><span class="t '+side+'">'+(side==="L"?"Left":"Right")+" · "+title+'</span><span class="vals"></span></div><canvas class="plot"></canvas>';
-      host.appendChild(d);
+      d.innerHTML='<div class="ph"><span class="t '+side+'">'+title+'</span><span class="vals"></span></div><canvas class="plot"></canvas>';
+      colEl.appendChild(d);
       const cv=d.querySelector("canvas");
       panels.push({side,kind:k,cv,vals:d.querySelector(".vals")});
       hookCanvas(cv);
@@ -533,11 +610,7 @@ function drawPanel(P,t0,t1){
   if(P.kind==="a"){ arrs=s?s.cols.a:[]; colors=[C.x,C.y,C.z]; lo=-2; hi=2; }
   else if(P.kind==="g"){ arrs=s?s.cols.g:[]; colors=[C.x,C.y,C.z]; lo=-100; hi=100; }
   else { arrs=s?s.cols.f:[]; colors=C.f; lo=0; hi=4095; }
-  if(s && P.kind!=="f"){
-    const i0=s.lower(t0-off), i1=s.lower(t1-off);
-    for(const a of arrs) for(let k=i0;k<i1;k++){ const v=a[k]; if(v<lo) lo=v; if(v>hi) hi=v; }
-    const pad=(hi-lo)*0.06; lo-=pad; hi+=pad;
-  }
+  if(P.kind!=="f" && rowRange[P.kind]){ [lo,hi]=rowRange[P.kind]; }   // one scale per row: both feet compare directly
   const y=v=>bot-(v-lo)/(hi-lo)*(bot-top);
   // grid and labels
   ctx.font=(10*r)+"px "+CSS.getPropertyValue("--f-mono"); ctx.fillStyle=C.dim; ctx.strokeStyle=C.grid; ctx.lineWidth=1;
@@ -585,6 +658,14 @@ function frame(){
   if(!dirty && !(follow && !frozen && (demo.on || Object.values(pods).some(p=>p.dev)))) return;
   dirty=false;
   const [t0,t1]=viewRange();
+  // the y range of each row (acc, gyro) over both feet, from what is in view
+  rowRange={};
+  for(const [kind,lo0,hi0] of [["a",-2,2],["g",-100,100]]){
+    let lo=lo0, hi=hi0;
+    for(const p of Object.values(pods)){ const s=p.s; if(!s) continue; const off=tOff(p), i0=s.lower(t0-off), i1=s.lower(t1-off);
+      for(const a of (kind==="a"?s.cols.a:s.cols.g)) for(let k=i0;k<i1;k++){ const v=a[k]; if(v<lo) lo=v; if(v>hi) hi=v; } }
+    const pad=(hi-lo)*0.06; rowRange[kind]=[lo-pad,hi+pad];
+  }
   for(const P of panels) drawPanel(P,t0,t1);
   drawOverview(t0,t1);
   $("a0").textContent=t0.toFixed(2)+" s"; $("a1").textContent=t1.toFixed(2)+" s";
@@ -634,12 +715,49 @@ function paintPods(){
     host.appendChild(d);
   }
   const live=Object.values(pods).some(p=>p.dev)||demo.on;
-  ["rec","stop","mark","list","erase","stat"].forEach(id=>$(id).disabled=!live);
+  ["rec","sync","mark","list","erase","stat","dur"].forEach(id=>$(id).disabled=!live);
+  paintRec();
   $("freeze").classList.toggle("on",frozen); $("freeze").textContent=frozen?"Frozen":"Freeze";
   $("live").classList.toggle("on",follow && !frozen);
   $("demo").classList.toggle("on",demo.on); $("demo").textContent=demo.on?"Stop demo":"Demo";
   $("cL").textContent=pods.L.dev?"Disconnect left":"Connect left"; $("cR").textContent=pods.R.dev?"Disconnect right":"Connect right";
   $("alignRow").style.display=(pods.L.src==="file"||pods.R.src==="file")?"":"none";
+}
+
+/* ======================= Record panel =======================
+   One box per pod that can take commands (live or demo): recording or not,
+   for how long, room left, the last saved session; then the sessions list. */
+const mmss=s=>Math.floor(s/60)+":"+String(Math.floor(s%60)).padStart(2,"0");
+function recPods(){ return ["L","R"].map(s=>pods[s]).filter(p=>(p.dev && p.nusRx) || p.src==="demo"); }
+function paintRec(){
+  const ps=recPods(), host=$("recst");
+  if(!ps.length){ host.innerHTML='<div class="empty sm">Connect a pod (or start the demo) to record.</div>'; $("seslist").innerHTML=""; $("rec").textContent="Record on the pods"; return; }
+  host.innerHTML=ps.map(p=>{
+    let big, k=[];
+    if(p.erasing) big="erasing…";
+    else if(p.rec){ const el=p.recT0!==null?now()-p.recT0:null;
+      big="● REC "+(el!==null?mmss(el):"")+(p.recFor?" / "+mmss(p.recFor):"");
+      k.push("session "+p.recSes+(el===null?" (started before this page)":""));
+      if(p.freeS!==null) k.push("room "+mmss(Math.max(0,p.freeS-(el||0)))); }
+    else { big="not recording"; if(p.freeS!==null) k.push("room for ~"+mmss(p.freeS)); }
+    if(p.saved && !p.rec) k.push("saved session "+p.saved.ses+": "+p.saved.kb+" KB, "+p.saved.lost+" B lost"+(p.saved.missed!==null?", "+p.saved.missed+" missed":""));
+    if(p.vbat) k.push("battery "+(p.vbat/1000).toFixed(2)+" V");
+    if(p.recMsg) k.push(p.recMsg);
+    return '<div class="rs '+p.side+(p.rec?" on":"")+'"><b>'+(p.side==="L"?"Left":"Right")+'</b> <span class="big">'+big+'</span><br><span class="k">'+k.join(" · ")+"</span></div>";
+  }).join("");
+  const anyRec=ps.some(p=>p.rec);
+  $("rec").textContent=anyRec?"Stop recording":"Record on the pods";
+  $("rec").classList.toggle("on",anyRec);
+  // sessions on the pods (after "Recordings on the pods")
+  const listed=ps.filter(p=>p.listed);
+  if(!listed.length){ $("seslist").innerHTML=""; return; }
+  let h='<table><tr><th>pod</th><th>session</th><th>size</th><th>length</th></tr>';
+  for(const p of listed){
+    if(!p.sessions.length) h+='<tr><td>'+WORD[p.side]+'</td><td colspan="3">none</td></tr>';
+    for(const x of p.sessions) h+='<tr><td>'+WORD[p.side]+'</td><td>'+x.ses+(x.open?" (recording)":"")+'</td><td>'+x.kb+' KB</td><td>~'+mmss(x.s)+'</td></tr>';
+  }
+  h+='</table><p class="what">'+listed.map(p=>WORD[p.side]+": "+(p.freeKB!==null?p.freeKB+" KB free":"")).join(" · ")+". Download: <b>python tools\\krec.py pull COMx n</b> (n = session).</p>";
+  $("seslist").innerHTML=h;
 }
 
 /* ======================= CSV export =======================
@@ -668,10 +786,15 @@ $("clear").onclick=()=>{ if(demo.on) stopDemo(); for(const p of Object.values(po
 $("off").oninput=e=>{ offsetS=+e.target.value||0; dirty=true; };
 $("stomp").onclick=alignStomps;
 $("swap").onclick=()=>{ const a=pods.L, b=pods.R; pods.L=b; pods.R=a; pods.L.side="L"; pods.R.side="R"; layout(); note("Feet swapped.","ok"); };
-$("rec").onclick=()=>forPods("Rf","Record");
-$("stop").onclick=()=>forPods("Rf0","Stop");
+$("rec").onclick=()=>{
+  const ps=recPods();
+  if(ps.some(p=>p.rec)){ forPods("Rf0","Stop"); return; }
+  const d=+$("dur").value; ps.forEach(p=>{ p.recFor=d; p.recMsg=""; });
+  forPods(d?"Rf"+d:"Rf", d?"Record for "+mmss(d):"Record");
+};
+$("sync").onclick=()=>forPods("Rs","Sync flash");
 $("mark").onclick=()=>forPods("Rm","Mark");
-$("list").onclick=()=>forPods("Rl","List");
+$("list").onclick=()=>{ recPods().forEach(p=>{ p.sessions=[]; p.listing=false; p.listed=false; }); forPods("Rl","List"); };
 $("stat").onclick=()=>forPods("s","Status");
 $("erase").onclick=()=>{
   const ps=demo.on?Object.values(pods):connected();

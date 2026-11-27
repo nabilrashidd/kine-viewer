@@ -1,0 +1,696 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Kine Raw</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700&family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+/* The raw recorder's page (firmware raw-r1). Raw signals only: acceleration,
+   gyro and pressure, per pod, on one time axis. No filters, no angles, no
+   good / bad colours: it describes. Same instrument-panel look as basics.html. */
+:root{
+  --bg:#0E1116; --surface:#161B22; --raised:#232B36; --line:#2A3340; --grid:#1E2630; --text:#E6EAF1; --muted:#8C99AB; --dim:#5F6B7C;
+  --left:#4EA8FF; --right:#FF8A3D; --ok:#54DE93; --warn:#FFC24E; --bad:#FF5A5F;
+  --x:#FF6B6B; --y:#5BD68A; --z:#5BA8FF; --f1:#E6EAF1; --f2:#C792EA; --f3:#FFD166;
+  --f-display:"Archivo","Helvetica Neue",Helvetica,Arial,sans-serif;
+  --f-body:"IBM Plex Sans","Helvetica Neue",Helvetica,Arial,sans-serif;
+  --f-mono:"IBM Plex Mono","SF Mono",Menlo,Consolas,monospace;
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font-family:var(--f-body);font-size:14px;line-height:1.5;
+     -webkit-text-size-adjust:100%;-webkit-font-smoothing:antialiased}
+button,select,input{font-family:inherit;color:inherit}
+.app{max-width:1280px;margin:0 auto;padding:16px}
+header{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 16px;margin-bottom:12px}
+h1{font-family:var(--f-display);font-size:20px;margin:0}
+header .sub{color:var(--muted);font-size:13px}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:12px;margin-bottom:12px}
+.card h2{font-family:var(--f-display);font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin:0 0 8px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.row+.row{margin-top:8px}
+.btn{background:var(--raised);border:1px solid var(--line);border-radius:8px;padding:7px 12px;font-size:13px;cursor:pointer;min-height:36px}
+.btn:hover{border-color:var(--dim)} .btn:disabled{opacity:.45;cursor:default}
+.btn.L{border-color:var(--left)} .btn.R{border-color:var(--right)} .btn.on{background:rgba(84,222,147,.14);border-color:var(--ok)}
+.btn.rec{border-color:var(--bad)}
+select,input[type=number]{background:var(--raised);border:1px solid var(--line);border-radius:8px;padding:6px 8px;font-size:13px;min-height:36px}
+input[type=number]{width:96px;font-family:var(--f-mono)}
+label.l{font-size:12px;color:var(--muted)}
+.sep{width:1px;height:26px;background:var(--line)}
+.note{margin-top:8px;font-size:13px;color:var(--muted);min-height:20px}
+.note.bad{color:var(--bad)} .note.warn{color:var(--warn)} .note.ok{color:var(--ok)}
+.pods{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:8px;margin-top:10px}
+.podst{border:1px solid var(--line);border-left:3px solid var(--line);border-radius:8px;padding:8px 10px;font-size:12.5px}
+.podst.L{border-left-color:var(--left)} .podst.R{border-left-color:var(--right)}
+.podst b{font-family:var(--f-display);font-size:14px;font-weight:600}
+.podst .k{font-family:var(--f-mono);color:var(--muted)}
+.chip{font-family:var(--f-mono);font-size:11px;padding:1px 7px;border-radius:99px;background:var(--raised);color:var(--muted);white-space:nowrap;margin-left:6px}
+.chip.on{background:rgba(84,222,147,.14);color:var(--ok)} .chip.sim{background:rgba(255,194,78,.14);color:var(--warn)} .chip.rec{background:rgba(255,90,95,.16);color:var(--bad)}
+.plots{position:relative}
+.panel{margin-bottom:6px}
+.ph{display:flex;justify-content:space-between;align-items:baseline;gap:8px;font-size:12px;color:var(--muted);margin:6px 0 2px}
+.ph .t{font-weight:500} .ph .t.L{color:var(--left)} .ph .t.R{color:var(--right)}
+.vals{font-family:var(--f-mono);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.vals i{font-style:normal;margin-left:8px} .cx{color:var(--x)} .cy{color:var(--y)} .cz{color:var(--z)} .c1{color:var(--f1)} .c2{color:var(--f2)} .c3{color:var(--f3)}
+canvas{display:block;width:100%;touch-action:pan-y}
+canvas.plot{height:118px} canvas.over{height:44px;cursor:pointer}
+.axis{font-family:var(--f-mono);font-size:11px;color:var(--dim);display:flex;justify-content:space-between;margin-top:2px}
+.empty{color:var(--muted);font-size:13px;padding:24px 4px;text-align:center}
+#log{font-family:var(--f-mono);font-size:11px;color:var(--muted);white-space:pre-wrap;max-height:150px;overflow:auto;margin:0}
+.what{color:var(--muted);font-size:12.5px;margin:6px 0 0} .what b{color:var(--text);font-weight:500}
+input[type=file]{display:none}
+</style>
+</head>
+<body>
+<div class="app">
+<header>
+  <h1>Kine Raw</h1>
+  <span class="sub">Raw acceleration, gyro and pressure from the raw recorder (firmware raw-r1). Describes only.</span>
+  <span class="sub" id="tested">Tested with the demo and simulated files only, not yet with the pods.</span>
+</header>
+
+<div class="card">
+  <h2>Source</h2>
+  <div class="row">
+    <button class="btn L" id="cL">Connect left</button>
+    <button class="btn R" id="cR">Connect right</button>
+    <span class="sep"></span>
+    <button class="btn" id="open">Open .krec files</button>
+    <input type="file" id="file" accept=".krec,application/octet-stream" multiple>
+    <button class="btn" id="demo">Demo</button>
+    <button class="btn" id="clear">Clear</button>
+  </div>
+  <div class="row" id="alignRow">
+    <label class="l" for="off">Right − left offset (s)</label>
+    <input type="number" id="off" step="0.001" value="0">
+    <button class="btn" id="stomp">Align by the 3 stomps</button>
+    <button class="btn" id="swap">Swap feet</button>
+  </div>
+  <div class="pods" id="pods"></div>
+  <div class="note" id="note"></div>
+</div>
+
+<div class="card">
+  <h2>Pods</h2>
+  <div class="row">
+    <button class="btn rec" id="rec">Record on pod(s)</button>
+    <button class="btn" id="stop">Stop</button>
+    <button class="btn" id="mark">Mark</button>
+    <button class="btn" id="list">List</button>
+    <button class="btn" id="erase">Erase…</button>
+    <button class="btn" id="stat">Status</button>
+  </div>
+  <p class="what">Recording goes to each pod's own memory at the full rate (~405 / 430 Hz). The live plot gets every 4th sample (~100 Hz), best effort. Download a recording over USB: <b>python tools\krec.py pull COMx n</b>.</p>
+</div>
+
+<div class="card">
+  <h2>Signals</h2>
+  <div class="row">
+    <button class="btn" id="freeze">Freeze</button>
+    <label class="l" for="win">Window</label>
+    <select id="win"><option value="2">2 s</option><option value="5">5 s</option><option value="10" selected>10 s</option><option value="30">30 s</option><option value="60">60 s</option><option value="300">5 min</option><option value="0">all</option></select>
+    <button class="btn" id="zin">Zoom in</button>
+    <button class="btn" id="zout">Zoom out</button>
+    <button class="btn" id="live">Follow</button>
+    <span class="sep"></span>
+    <button class="btn" id="csv">Export CSV</button>
+  </div>
+  <p class="what">Sensor axes, raw counts × the sensor's scale: nothing removed (no bias, no mounting). Pressure in ADC counts, 0–4095 = 0–VDD (~3.3 V). Drag to pan, wheel or pinch to zoom, tap for values.</p>
+  <canvas class="over" id="over"></canvas>
+  <div class="axis"><span id="o0"></span><span id="o1"></span></div>
+  <div class="plots" id="plots"><div class="empty">Connect a pod, open recordings, or start the demo.</div></div>
+  <div class="axis"><span id="a0"></span><span id="a1"></span></div>
+</div>
+
+<div class="card">
+  <h2>Pod messages</h2>
+  <pre id="log"></pre>
+</div>
+</div>
+
+<script>
+"use strict";
+/* ======================= constants ======================= */
+const SVC="f5a30001-7b4a-4b5c-9a2e-2f6b1d0c8e10";
+const CHR_STATUS="f5a30003-7b4a-4b5c-9a2e-2f6b1d0c8e10";
+const CHR_RAW="f5a3000c-7b4a-4b5c-9a2e-2f6b1d0c8e10";
+const NUS="6e400001-b5a3-f393-e0a9-e50e24dcca9e";
+const NUS_RX="6e400002-b5a3-f393-e0a9-e50e24dcca9e";
+const NUS_TX="6e400003-b5a3-f393-e0a9-e50e24dcca9e";
+const NAMES={L:"Kine-Left", R:"Kine-Right"};
+const WORD={L:"left", R:"right"};
+const CSS=getComputedStyle(document.documentElement);
+const col=n=>CSS.getPropertyValue(n).trim();
+const C={x:col("--x"), y:col("--y"), z:col("--z"), f:[col("--f1"),col("--f2"),col("--f3")], grid:col("--grid"), line:col("--line"),
+         dim:col("--dim"), muted:col("--muted"), L:col("--left"), R:col("--right"), text:col("--text")};
+const $=id=>document.getElementById(id);
+const now=()=>performance.now()/1000;
+const T0=now();
+const LIVE_KEEP_S=900;                        // live: keep the last 15 min
+
+function log(s){ const el=$("log"); el.textContent+=(el.textContent?"\n":"")+s; el.scrollTop=el.scrollHeight; }
+function note(s,k){ const el=$("note"); el.textContent=s; el.className="note"+(k?" "+k:""); }
+
+/* ======================= one foot's data ======================= */
+/* Samples as columns: t (s, on the page's time axis), sample index n,
+   acc x/y/z in g, gyro x/y/z in deg/s, FSR channels in counts (NaN = not read). */
+class Series{
+  constructor(nch){ this.nch=nch; this.cap=4096; this.len=0; this.alloc(); }
+  alloc(){ const c=this.cap, old=this.cols;
+    this.cols={t:new Float64Array(c), n:new Float64Array(c), a:[0,1,2].map(()=>new Float32Array(c)), g:[0,1,2].map(()=>new Float32Array(c)),
+               f:Array.from({length:this.nch},()=>new Float32Array(c))};
+    if(old){ const L=this.len; this.cols.t.set(old.t.subarray(0,L)); this.cols.n.set(old.n.subarray(0,L));
+      for(let k=0;k<3;k++){ this.cols.a[k].set(old.a[k].subarray(0,L)); this.cols.g[k].set(old.g[k].subarray(0,L)); }
+      for(let k=0;k<this.nch;k++) this.cols.f[k].set(old.f[k].subarray(0,L)); } }
+  push(t,n,a,g,f){ if(this.len>=this.cap){ this.cap*=2; this.alloc(); }
+    const i=this.len++, c=this.cols; c.t[i]=t; c.n[i]=n; for(let k=0;k<3;k++){ c.a[k][i]=a[k]; c.g[k][i]=g[k]; }
+    for(let k=0;k<this.nch;k++) c.f[k][i]=f[k]; }
+  dropBefore(t){ const c=this.cols; let k=0; while(k<this.len && c.t[k]<t) k++; if(!k) return;
+    const L=this.len-k, mv=a=>a.copyWithin(0,k,this.len);
+    mv(c.t); mv(c.n); c.a.forEach(mv); c.g.forEach(mv); c.f.forEach(mv); this.len=L; }
+  lower(t){ let lo=0, hi=this.len; const T=this.cols.t; while(lo<hi){ const m=(lo+hi)>>1; if(T[m]<t) lo=m+1; else hi=m; } return lo; }
+}
+
+function newPod(side){
+  return {side, src:null, name:"", dev:null, nusRx:null, queue:Promise.resolve(), txBuf:"",
+          s:null, nch:1, pins:[1], aLsb:0.000488, gLsb:0.070, rate:416, vbat:0, rec:false, fw:"", chip:"",
+          anchorT:0, anchorN:-1, firstT:0, firstN:-1, lastN:-1, pkts:0, lostLive:0, marks:[], file:null, baseT:0};
+}
+const pods={L:newPod("L"), R:newPod("R")};
+let offsetS=0;                                 // added to the right foot's file times
+
+/* ======================= live packets (characteristic 0x0C) =======================
+   [0] 1  [1] channels  [2] n  [3] step  [4..7] first sample u32,
+   then n x (gx gy gz ax ay az i16, channels x u16). The page puts each
+   sample on its own clock: the pod's sample index, anchored to when packets
+   arrive (down at once, up slowly - the same rule the firmware uses). */
+function onRaw(p,dv,tArr){
+  if(dv.byteLength<8 || dv.getUint8(0)!==1) return;
+  const nch=dv.getUint8(1), n=dv.getUint8(2), step=dv.getUint8(3), first=dv.getUint32(4,true), sb=12+2*nch;
+  if(dv.byteLength<8+n*sb || !n) return;
+  if(!p.s || p.s.nch!==nch){ p.s=new Series(nch); p.nch=nch; }
+  const nl=first+(n-1)*step, rate=p.rate||416;
+  if(p.firstN<0 || nl<p.lastN-100){ p.firstN=nl; p.firstT=tArr; p.anchorN=nl; p.anchorT=tArr; p.lastN=-1; }
+  else {
+    const pred=p.anchorT+(nl-p.anchorN)/rate;
+    p.anchorT = tArr<pred ? tArr : pred+(tArr-pred)/32; p.anchorN=nl;
+    // the pod's real rate from 10 s on (the status packet only has whole Hz)
+    if(tArr-p.firstT>10){ const r=(nl-p.firstN)/(p.anchorT-p.firstT); if(r>300 && r<500) p.rate=r; }
+  }
+  if(p.lastN>=0 && first>p.lastN+step) p.lostLive+=Math.round((first-p.lastN)/step)-1;
+  p.lastN=nl; p.pkts++;
+  const lastT=p.s.len?p.s.cols.t[p.s.len-1]:-1e9;
+  for(let k=0;k<n;k++){
+    const o=8+k*sb, idx=first+k*step;
+    let t=p.anchorT-(nl-idx)/(p.rate||416); if(t<=lastT) t=lastT+1e-4;
+    p.s.push(t, idx,
+      [dv.getInt16(o+6,true)*p.aLsb, dv.getInt16(o+8,true)*p.aLsb, dv.getInt16(o+10,true)*p.aLsb],
+      [dv.getInt16(o,true)*p.gLsb, dv.getInt16(o+2,true)*p.gLsb, dv.getInt16(o+4,true)*p.gLsb],
+      Array.from({length:nch},(_,c)=>{ const v=dv.getUint16(o+12+2*c,true); return v===0xFFFF?NaN:v; }));
+  }
+  if(p.s.len && p.s.cols.t[p.s.len-1]-p.s.cols.t[0]>LIVE_KEEP_S+60) p.s.dropBefore(p.s.cols.t[p.s.len-1]-LIVE_KEEP_S);
+  dirty=true;
+}
+function onStatus(p,dv){
+  if(dv.byteLength<8) return;
+  if(p.rate===416 || Math.abs(p.rate-dv.getUint16(2,true))>3) p.rate=dv.getUint16(2,true)||416;
+  p.vbat=dv.getUint16(4,true);
+  const ag=dv.getUint8(6), gr=dv.getUint8(7);          // +-g range, dps range / 125
+  if(ag) p.aLsb=0.061*(ag/2)/1000; if(gr) p.gLsb=4.375*gr/1000;
+  paintPods();
+}
+function onText(p,e){
+  p.txBuf+=new TextDecoder().decode(e.target.value);
+  let k;
+  while((k=p.txBuf.indexOf("\n"))>=0){
+    const line=p.txBuf.slice(0,k).trim(); p.txBuf=p.txBuf.slice(k+1);
+    if(!line) continue;
+    log(WORD[p.side]+": "+line.replace(/^# ?/,""));
+    if(/rec flash session \d+ started/.test(line) || /^# rec RECORDING/.test(line)) p.rec=true;
+    if(/rec flash session \d+ saved/.test(line) || /^# rec idle/.test(line) || /flash full - session closed/.test(line)) p.rec=false;
+    let m=line.match(/^# raw-r1\s+(\S+)\s+chip ([0-9A-F]+)/); if(m){ p.fw="raw-r1"; p.chip=m[2]; }
+    m=line.match(/rate=([\d.]+) Hz/); if(m && p.firstN<0) p.rate=+m[1];
+    paintPods();
+  }
+}
+
+/* ======================= Bluetooth ======================= */
+async function connect(side){
+  const p=pods[side];
+  if(p.dev){ try{ p.dev.gatt.disconnect(); }catch(e){} return; }
+  if(!navigator.bluetooth){ note("This browser has no Web Bluetooth. On iPhone or iPad use Bluefy; on a computer use Chrome or Edge.","bad"); return; }
+  if(demo.on) stopDemo();
+  if(p.src==="file"){ p.s=null; p.file=null; }
+  try{
+    note("Choose "+NAMES[side]+" in the device list…");
+    const dev=await navigator.bluetooth.requestDevice({filters:[{namePrefix:NAMES[side]}], optionalServices:[SVC,NUS]});
+    Object.assign(p, newPod(side), {dev, src:"live", name:dev.name});
+    dev.addEventListener("gattserverdisconnected",()=>{ p.dev=null; p.nusRx=null; log(WORD[side]+": disconnected"); paintPods(); });
+    const server=await dev.gatt.connect();
+    const svc=await server.getPrimaryService(SVC);
+    const sub=async(uuid,fn)=>{ try{ const c=await svc.getCharacteristic(uuid); await c.startNotifications();
+      c.addEventListener("characteristicvaluechanged",e=>fn(p,e.target.value,now()-T0)); return c; }catch(e){ return null; } };
+    await sub(CHR_STATUS,onStatus);
+    const raw=await sub(CHR_RAW,onRaw);
+    try{
+      const nus=await server.getPrimaryService(NUS);
+      p.nusRx=await nus.getCharacteristic(NUS_RX);
+      const tx=await nus.getCharacteristic(NUS_TX); await tx.startNotifications();
+      tx.addEventListener("characteristicvaluechanged",e=>onText(p,e));
+      sendText(p,"s");                                   // its status: rate, recorder state
+    }catch(e){ p.nusRx=null; log(WORD[side]+": no text channel (Nordic UART) - commands will not work"); }
+    log(WORD[side]+": connected to "+dev.name);
+    if(!raw) note(NAMES[side]+" connected, but it sends no raw packets: flash the raw recorder (firmware_raw).","warn");
+    else note(NAMES[side]+" connected. Live: every 4th sample.","ok");
+    follow=true;
+  }catch(e){ p.dev=null; note(/cancel/i.test(e.message)?"No pod chosen.":"Could not connect "+NAMES[side]+": "+e.message,"bad"); }
+  layout();
+}
+function sendText(p,text){
+  if(!p.nusRx) return false;
+  const b=new TextEncoder().encode(text);
+  p.queue=p.queue.then(()=>p.nusRx.writeValueWithoutResponse ? p.nusRx.writeValueWithoutResponse(b) : p.nusRx.writeValue(b))
+    .catch(e=>log(WORD[p.side]+": send failed: "+e.message));
+  return true;
+}
+function connected(){ return Object.values(pods).filter(p=>p.dev && p.nusRx); }
+function forPods(text,what){
+  const ps=connected();
+  if(demo.on){ demoCmd(text); return; }
+  if(!ps.length){ note(what+" needs a connected pod.","warn"); return; }
+  ps.forEach(p=>sendText(p,text)); note(what+": sent to "+ps.map(p=>WORD[p.side]).join(" and ")+".","ok");
+}
+
+/* ======================= recordings (.krec) =======================
+   Records [type u8][len u8][payload]: 1 header, 2 IMU (raw counts gx gy gz
+   ax ay az), 3 TIME (sample -> micros), 7 events, 8 FSR in raw-r1 files
+   (even length; 31-byte NAV in older files), 11 FSR in eskf-fsr files,
+   10 END. Times come from the pod's own TIME anchors, as in tools/krec.py. */
+function parseKrec(buf){
+  const u8=new Uint8Array(buf), dv=new DataView(buf);
+  const r={hdr:null, imuN:[], imuOff:[], time:[], fsr:new Map(), nch:0, events:[], end:null, problems:[]};
+  let i=0;
+  while(i+2<=u8.length){
+    const t=u8[i], ln=u8[i+1], a=i+2;
+    if(t===0xFF || t===0 || a+ln>u8.length) break;
+    if(t===1 && !r.hdr){
+      const h={ver:u8[a+4], session:dv.getUint16(a+6,true), startUs:dv.getUint32(a+8,true), startN:dv.getUint32(a+12,true),
+               odr:dv.getFloat32(a+16,true), aLsb:dv.getFloat32(a+24,true), gLsb:dv.getFloat32(a+28,true), side:"?", chip:"", fw:"", pins:[], vdd:0};
+      h.fw=String.fromCharCode(...u8.subarray(a+78,a+86)).replace(/\0.*$/,"");
+      if(ln>=95){ h.side=String.fromCharCode(u8[a+86]); let c=""; for(let k=7;k>=0;k--) c+=u8[a+87+k].toString(16).padStart(2,"0"); h.chip=c.toUpperCase(); }
+      if(h.ver>=3 && ln>95){ const nf=u8[a+95]; h.pins=Array.from(u8.subarray(a+96,a+96+nf)); const k=a+96+nf; if(ln>=k-a+5) h.vdd=dv.getUint16(k+1,true); }
+      r.hdr=h;
+    } else if(t===2){
+      const first=dv.getUint32(a,true), n=u8[a+4];
+      for(let k=0;k<n;k++){ r.imuN.push(first+k); r.imuOff.push(a+5+12*k); }
+    } else if(t===3){
+      r.time.push([dv.getUint32(a,true), dv.getUint32(a+4,true), dv.getFloat32(a+8,true)]);
+    } else if(t===7){
+      r.events.push({code:u8[a], us:dv.getUint32(a+1,true), n:dv.getUint32(a+5,true), arg:dv.getInt32(a+9,true)});
+    } else if((t===8 && ln%2===0) || t===11){
+      const first=dv.getUint32(a,true), n=u8[a+4], step=t===11?u8[a+5]:1, nch=t===11?u8[a+6]:u8[a+5], o=a+(t===11?7:6);
+      r.nch=Math.max(r.nch,nch);
+      for(let k=0;k<n;k++){ const v=[]; for(let c=0;c<nch;c++){ const x=dv.getUint16(o+2*(k*nch+c),true); v.push(x===0xFFFF?NaN:x); } r.fsr.set(first+k*step,v); }
+    } else if(t===10){
+      r.end={samples:dv.getUint32(a,true), lost:dv.getUint32(a+4,true), marks:dv.getUint32(a+8,true)};
+    }
+    i=a+ln;
+  }
+  if(!r.hdr) throw new Error("no KREC header");
+  if(i<u8.length && u8.subarray(i,i+64).some(b=>b!==0xFF)) r.problems.push("stopped reading at byte "+i+" of "+u8.length);
+  if(!r.end) r.problems.push("no END record");
+  // the clock: sample -> micros (unwrapped), nearest anchor at or before
+  const T=r.time, H=r.hdr; let wrap=0, prev=null;
+  const tu=T.map(x=>{ if(prev!==null && x[1]<prev-2147483648) wrap+=4294967296; prev=x[1]; return x[1]+wrap; });
+  r.sampleUs=n=>{
+    if(!T.length) return H.startUs+(n-H.startN)*1e6/H.odr;
+    let lo=0, hi=T.length-1; if(n<T[0][0]) return tu[0]+(n-T[0][0])*1e6/T[0][2];
+    while(lo<hi){ const m=(lo+hi+1)>>1; if(T[m][0]<=n) lo=m; else hi=m-1; }
+    return tu[lo]+(n-T[lo][0])*1e6/T[lo][2];
+  };
+  r.dv=dv;
+  return r;
+}
+function fileToPod(p,r,name){
+  const H=r.hdr, nch=Math.max(r.nch,0), s=new Series(Math.max(nch,0));
+  const ord=r.imuN.map((n,k)=>k).sort((x,y)=>r.imuN[x]-r.imuN[y]);
+  const us0=r.imuN.length?r.sampleUs(r.imuN[ord[0]]):0, dv=r.dv, aL=H.aLsb||0.000488, gL=H.gLsb||0.070;
+  let prevN=-1, gaps=0;
+  for(const k of ord){
+    const n=r.imuN[k]; if(n===prevN) continue; if(prevN>=0 && n!==prevN+1) gaps++; prevN=n;
+    const o=r.imuOff[k], f=r.fsr.get(n)||new Array(nch).fill(NaN);
+    s.push((r.sampleUs(n)-us0)/1e6, n,
+      [dv.getInt16(o+6,true)*aL, dv.getInt16(o+8,true)*aL, dv.getInt16(o+10,true)*aL],
+      [dv.getInt16(o,true)*gL, dv.getInt16(o+2,true)*gL, dv.getInt16(o+4,true)*gL], f);
+  }
+  Object.assign(p, newPod(p.side), {src:"file", name, s, nch, pins:H.pins.length?H.pins:Array.from({length:nch},(_,c)=>c+1),
+    rate:H.odr, fw:H.fw, chip:H.chip, aLsb:aL, gLsb:gL,
+    marks:r.events.filter(e=>e.code===30).map(e=>(e.us-us0)/1e6),
+    file:{session:H.session, gaps, problems:r.problems, end:r.end, samples:s.len, dur:s.len?s.cols.t[s.len-1]:0, fileSide:H.side}});
+}
+async function openFiles(files){
+  if(demo.on) stopDemo();
+  const got=[];
+  for(const f of files){
+    try{ got.push({f, r:parseKrec(await f.arrayBuffer())}); }
+    catch(e){ note(f.name+": "+e.message,"bad"); }
+  }
+  for(const g of got){
+    let side=g.r.hdr.side==="L"||g.r.hdr.side==="R" ? g.r.hdr.side : null;
+    if(!side) side=(!pods.L.s || pods.L.src!=="file") ? "L" : "R";
+    const p=pods[side]; if(p.dev){ try{ p.dev.gatt.disconnect(); }catch(e){} }
+    fileToPod(p,g.r,g.f.name);
+    log(WORD[side]+": "+g.f.name+" - "+(g.r.hdr.fw||"?")+", "+p.file.samples+" samples, "+p.file.dur.toFixed(1)+" s"
+        +(g.r.hdr.side==="L"||g.r.hdr.side==="R"?"":" (no side in the file: put on the "+WORD[side]+")")
+        +(p.file.problems.length?" - "+p.file.problems.join("; "):""));
+  }
+  if(got.length){ follow=false; viewEnd=null; layout(); note("Opened "+got.length+" file"+(got.length>1?"s":"")+". Line up the feet with the 3 stomps or the offset.","ok"); }
+}
+
+/* ======================= aligning two files by the stomps =======================
+   A stomp: |a| above 2.5 g. A group: three within 4 s, each 0.25-2 s apart,
+   and little rotation between them (largest gyro axis under 300 deg/s;
+   walking and jogging swing the foot faster, and their impacts come in
+   threes too). The start group stands still before it (no peak above 2 g
+   for 1 s), the end group after it. The start groups line the feet up
+   (right - left); the end groups show how far the pod clocks drifted. */
+function stomps(s){
+  const out=[]; if(!s) return out;
+  const c=s.cols, peaks=[], A=i=>Math.hypot(c.a[0][i],c.a[1][i],c.a[2][i]);
+  for(let i=1;i<s.len-1;i++){
+    const m=A(i);
+    if(m<2.5) continue;
+    if(peaks.length && c.t[i]-peaks[peaks.length-1].t<0.15){ if(m>peaks[peaks.length-1].m) peaks[peaks.length-1]={t:c.t[i],m}; continue; }
+    peaks.push({t:c.t[i],m});
+  }
+  const quiet=(t0,t1)=>{ for(let i=s.lower(t0);i<s.lower(t1);i++) if(A(i)>2.0) return false; return true; };
+  const gmax=(t0,t1)=>{ let g=0; for(let i=s.lower(t0);i<s.lower(t1);i++) for(let k=0;k<3;k++) g=Math.max(g,Math.abs(c.g[k][i])); return g; };
+  for(let k=0;k+2<peaks.length;k++){
+    const a=peaks[k].t, b=peaks[k+1].t, d=peaks[k+2].t;
+    if(!(b-a>=0.25 && b-a<=2 && d-b>=0.25 && d-b<=2 && d-a<=4)) continue;
+    const g=gmax(a-0.3,d+0.3); if(g>=300) continue;
+    out.push({t:[a,b,d], before:quiet(a-1.0,a-0.05), after:quiet(d+0.15,d+1.0), g}); k+=2;
+  }
+  return out;
+}
+function alignStomps(){
+  const L=pods.L, R=pods.R;
+  if(!(L.s && R.s && L.src==="file" && R.src==="file")){ note("Stomp alignment needs a left and a right recording opened.","warn"); return; }
+  const sl=stomps(L.s), sr=stomps(R.s);
+  const startOf=g=>g.find(x=>x.before), endOf=(g,st)=>[...g].reverse().find(x=>x.after && x!==st);
+  const l0=startOf(sl), r0=startOf(sr);
+  if(!l0 || !r0){ note("No 3-stomp group found in the "+(!l0?"left":"right")+" file (3 peaks above 2.5 g, 0.25-2 s apart, little rotation, standing before). Set the offset by hand.","warn"); return; }
+  const d0=l0.t.map((t,k)=>t-r0.t[k]); const off=(d0[0]+d0[1]+d0[2])/3;
+  offsetS=off; $("off").value=off.toFixed(3);
+  let msg="Aligned on the stomps at "+l0.t[0].toFixed(1)+" s (left): right − left = "+off.toFixed(3)+" s, the three stomps agree within "+((Math.max(...d0)-Math.min(...d0))*1000).toFixed(0)+" ms.";
+  const l1=endOf(sl,l0), r1=endOf(sr,r0);
+  if(l1 && r1){ const dl=l1.t.map((t,k)=>t-r1.t[k]); const o2=(dl[0]+dl[1]+dl[2])/3;
+    msg+=" End stomps at "+l1.t[0].toFixed(1)+" s: "+o2.toFixed(3)+" s, so the clocks drift "+((o2-off)*1000).toFixed(0)+" ms over the recording."; }
+  else msg+=" No end stomps found.";
+  note(msg,"ok"); viewEnd=Math.max(l0.t[2],r0.t[2]+off)+3; follow=false; dirty=true;
+}
+function tOff(p){ return p.side==="R" && p.src==="file" ? offsetS : 0; }
+
+/* ======================= demo: two simulated pods =======================
+   Generates the same live packets as the pod (every 4th sample, 12 per
+   packet) and feeds them through onRaw, so the demo exercises the decoder.
+   Still, 3 stomps, walking, jogging, round again. Not a pod. */
+const demo={on:false, timer:0, n:{L:0,R:0}, t0:0, rec:false};
+const DEMO_RATE={L:429.3, R:405.6};
+function startDemo(){
+  for(const p of Object.values(pods)){ if(p.dev){ try{ p.dev.gatt.disconnect(); }catch(e){} } Object.assign(p,newPod(p.side),{src:"demo", name:NAMES[p.side]+" (simulated)", fw:"raw-r1 (demo)"}); p.rate=DEMO_RATE[p.side]; p.vbat=3950; }
+  demo.on=true; demo.t0=now(); demo.n={L:1,R:1}; follow=true; viewEnd=null;
+  demo.timer=setInterval(demoTick,40);
+  note("Demo: two simulated pods (still, 3 stomps, walking, jogging). Not a pod.","warn"); layout();
+}
+function stopDemo(){ clearInterval(demo.timer); demo.on=false; for(const p of Object.values(pods)) if(p.src==="demo") Object.assign(p,newPod(p.side)); layout(); }
+function demoSample(side,t){
+  // a 48 s cycle: 0-4 still, 4-7 stomps, 7-30 walking, 30-44 jogging, 44-48 still
+  const ph=t%48, G=1/0.000488, D=1/0.070, half=side==="R"?0.5:0;
+  let a=[0.05,-0.02,1.0], g=[1.3,-3.8,0.3], f=6+3*Math.random();
+  if(ph>=4 && ph<7){ const k=Math.floor((ph-4)/1)+0, u=(ph-4)%1; if(u<0.06) a[2]+= 4*Math.exp(-u/0.012); f=u<0.35?3900:6; }
+  else if(ph>=7 && ph<44){
+    const run=ph>=30, T=run?0.74:1.1, u=((ph/T)+half)%1, stance=run?0.38:0.62;
+    if(u<stance){ const v=u/stance; f=run?3990:3600+390*Math.sin(Math.PI*v);
+      if(u*T<0.04) a[2]+= (run?14:4)*Math.exp(-u*T/0.01); a[0]+=0.3*Math.sin(2*Math.PI*v); g[1]+= (v>0.7?-250*(v-0.7)/0.3:20*v); }
+    else { const v=(u-stance)/(1-stance); g[1]+= (run?620:420)*Math.sin(Math.PI*v); a[0]+= (run?2.2:1.2)*Math.sin(2*Math.PI*v); a[2]+= 0.4*Math.cos(2*Math.PI*v); f=4; }
+    g[0]+=30*Math.sin(2*Math.PI*u); g[2]+=40*Math.sin(2*Math.PI*u+1);
+  }
+  for(let k=0;k<3;k++){ a[k]+=0.003*(Math.random()-0.5)*2; g[k]+=0.3*(Math.random()-0.5)*2; }
+  return {a:a.map(x=>Math.round(x*G)), g:g.map(x=>Math.round(x*D)), f:Math.round(Math.min(4095,Math.max(0,f)))};
+}
+function demoTick(){
+  const tNow=now()-T0, el=now()-demo.t0;
+  for(const side of ["L","R"]){
+    const p=pods[side], rate=DEMO_RATE[side];
+    while(true){
+      const first=Math.ceil(demo.n[side]/4)*4, lastN=first+11*4;
+      if(lastN/rate>el) break;
+      const buf=new ArrayBuffer(8+12*14), dv=new DataView(buf);
+      dv.setUint8(0,1); dv.setUint8(1,1); dv.setUint8(2,12); dv.setUint8(3,4); dv.setUint32(4,first,true);
+      for(let k=0;k<12;k++){ const sm=demoSample(side,(first+4*k)/rate), o=8+14*k;
+        for(let j=0;j<3;j++){ dv.setInt16(o+2*j,sm.g[j],true); dv.setInt16(o+6+2*j,sm.a[j],true); } dv.setUint16(o+12,sm.f,true); }
+      if(Math.random()<0.01){ demo.n[side]=lastN+1; continue; }     // 1 % of packets lost, as a radio would
+      onRaw(p,dv,tNow-(el-lastN/rate)); demo.n[side]=lastN+1;
+    }
+  }
+}
+function demoCmd(text){
+  if(text==="Rf"){ demo.rec=true; pods.L.rec=pods.R.rec=true; log("demo: rec flash session 1 started (simulated)"); }
+  else if(text==="Rf0"){ demo.rec=false; pods.L.rec=pods.R.rec=false; log("demo: rec flash session 1 saved (simulated)"); }
+  else if(text==="Rm"){ for(const p of Object.values(pods)) if(p.s && p.s.len) p.marks.push(p.s.cols.t[p.s.len-1]); log("demo: mark"); dirty=true; }
+  else log("demo: "+text+" (nothing to do in the demo)");
+  note("Demo: '"+text+"' sent to the simulated pods.","warn");
+  paintPods();
+}
+
+/* ======================= view: window, panning, zoom ======================= */
+let viewLen=10, viewEnd=null, follow=true, frozen=false, cursorT=null, dirty=true;
+function extent(){
+  let lo=Infinity, hi=-Infinity;
+  for(const p of Object.values(pods)) if(p.s && p.s.len){ const o=tOff(p); lo=Math.min(lo,p.s.cols.t[0]+o); hi=Math.max(hi,p.s.cols.t[p.s.len-1]+o); }
+  return isFinite(lo)?[lo,hi]:[0,10];
+}
+function viewRange(){
+  const [lo,hi]=extent();
+  if(viewLen<=0) return [lo,Math.max(hi,lo+1)];
+  let e=(follow && !frozen) || viewEnd===null ? hi : viewEnd;
+  if(viewEnd===null && !follow) e=Math.min(hi,lo+viewLen);
+  return [e-viewLen,e];
+}
+function setWindow(len){ const [a,b]=viewRange(); if(len>0 && viewLen>0){ const c=cursorT!==null&&cursorT>a&&cursorT<b?cursorT:(a+b)/2; viewEnd=c+len*((b-c)/(b-a)); } else viewEnd=b; viewLen=len; dirty=true; }
+
+/* ======================= layout and drawing ======================= */
+let panels=[];
+function layout(){
+  const host=$("plots"); host.innerHTML=""; panels=[];
+  const active=["L","R"].filter(s=>pods[s].s || pods[s].dev || pods[s].src==="demo");
+  if(!active.length){ host.innerHTML='<div class="empty">Connect a pod, open recordings, or start the demo.</div>'; paintPods(); return; }
+  for(const side of active){
+    const p=pods[side];
+    const kinds=[["a","acceleration (g)"],["g","gyro (°/s)"]];
+    if((p.s?p.s.nch:p.nch)>0) kinds.push(["f","pressure (counts)"]);
+    for(const [k,title] of kinds){
+      const d=document.createElement("div"); d.className="panel";
+      d.innerHTML='<div class="ph"><span class="t '+side+'">'+(side==="L"?"Left":"Right")+" · "+title+'</span><span class="vals"></span></div><canvas class="plot"></canvas>';
+      host.appendChild(d);
+      const cv=d.querySelector("canvas");
+      panels.push({side,kind:k,cv,vals:d.querySelector(".vals")});
+      hookCanvas(cv);
+    }
+  }
+  paintPods(); dirty=true;
+}
+function sizeCanvas(cv){ const r=window.devicePixelRatio||1, w=Math.max(10,Math.round(cv.clientWidth*r)), h=Math.round(cv.clientHeight*r);
+  if(cv.width!==w || cv.height!==h){ cv.width=w; cv.height=h; } return [w,h,r]; }
+
+/* min / max per pixel column when the samples outnumber the pixels */
+function drawSeries(ctx,s,col,arr,t0,t1,off,x0,w,y,color,lw){
+  const T=s.cols.t; let i=s.lower(t0-off)-1; if(i<0) i=0; const iEnd=Math.min(s.len,s.lower(t1-off)+1);
+  if(iEnd-i<2) return;
+  ctx.strokeStyle=color; ctx.lineWidth=lw; ctx.beginPath();
+  const X=t=>x0+(t+off-t0)/(t1-t0)*w;
+  if(iEnd-i<=2*w){ let pen=false;
+    for(let k=i;k<iEnd;k++){ const v=arr[k]; if(v!==v){ pen=false; continue; } const x=X(T[k]), yy=y(v); if(!pen){ ctx.moveTo(x,yy); pen=true; } else ctx.lineTo(x,yy); }
+  } else {
+    let k=i;
+    for(let px=0;px<w && k<iEnd;px++){
+      const te=t0+(px+1)/w*(t1-t0)-off; let lo=Infinity, hi=-Infinity;
+      while(k<iEnd && T[k]<te){ const v=arr[k]; if(v===v){ if(v<lo) lo=v; if(v>hi) hi=v; } k++; }
+      if(lo<=hi){ ctx.moveTo(x0+px+0.5,y(hi)); ctx.lineTo(x0+px+0.5,y(lo)+0.01); }
+    }
+  }
+  ctx.stroke();
+}
+function niceStep(range,n){ const raw=range/n, p=Math.pow(10,Math.floor(Math.log10(raw))), m=raw/p; return (m<1.5?1:m<3?2:m<7?5:10)*p; }
+function drawPanel(P,t0,t1){
+  const p=pods[P.side], s=p.s, cv=P.cv, [W,H,r]=sizeCanvas(cv), ctx=cv.getContext("2d");
+  ctx.clearRect(0,0,W,H);
+  const off=tOff(p), padL=Math.round(40*r), w=W-padL-2, top=4*r, bot=H-4*r;
+  // y range from what is in view
+  let arrs, colors, lo, hi;
+  if(P.kind==="a"){ arrs=s?s.cols.a:[]; colors=[C.x,C.y,C.z]; lo=-2; hi=2; }
+  else if(P.kind==="g"){ arrs=s?s.cols.g:[]; colors=[C.x,C.y,C.z]; lo=-100; hi=100; }
+  else { arrs=s?s.cols.f:[]; colors=C.f; lo=0; hi=4095; }
+  if(s && P.kind!=="f"){
+    const i0=s.lower(t0-off), i1=s.lower(t1-off);
+    for(const a of arrs) for(let k=i0;k<i1;k++){ const v=a[k]; if(v<lo) lo=v; if(v>hi) hi=v; }
+    const pad=(hi-lo)*0.06; lo-=pad; hi+=pad;
+  }
+  const y=v=>bot-(v-lo)/(hi-lo)*(bot-top);
+  // grid and labels
+  ctx.font=(10*r)+"px "+CSS.getPropertyValue("--f-mono"); ctx.fillStyle=C.dim; ctx.strokeStyle=C.grid; ctx.lineWidth=1;
+  const st=niceStep(hi-lo,3);
+  for(let v=Math.ceil(lo/st)*st; v<=hi; v+=st){ const yy=Math.round(y(v))+0.5; ctx.beginPath(); ctx.moveTo(padL,yy); ctx.lineTo(W,yy); ctx.stroke();
+    ctx.fillText(Math.abs(v)<1e-9?"0":(Math.abs(st)<1?v.toFixed(1):v.toFixed(0)),2*r,yy+3*r); }
+  const tst=niceStep(t1-t0,6);
+  for(let t=Math.ceil(t0/tst)*tst; t<=t1; t+=tst){ const x=Math.round(padL+(t-t0)/(t1-t0)*w)+0.5; ctx.beginPath(); ctx.moveTo(x,top); ctx.lineTo(x,bot); ctx.stroke(); }
+  if(P.kind==="a" && lo<1 && hi>1){ ctx.setLineDash([3*r,4*r]); ctx.strokeStyle=C.line; ctx.beginPath(); ctx.moveTo(padL,y(1)); ctx.lineTo(W,y(1)); ctx.stroke(); ctx.setLineDash([]); }
+  if(!s) return;
+  ctx.save(); ctx.beginPath(); ctx.rect(padL,0,w,H); ctx.clip();
+  arrs.forEach((a,k)=>drawSeries(ctx,s,null,a,t0,t1,off,padL,w,y,colors[k%colors.length],1.25*r));
+  // marks
+  ctx.strokeStyle=C.muted; ctx.setLineDash([2*r,3*r]);
+  for(const m of p.marks){ const x=padL+(m+off-t0)/(t1-t0)*w; if(x<padL||x>W) continue; ctx.beginPath(); ctx.moveTo(x,top); ctx.lineTo(x,bot); ctx.stroke(); }
+  ctx.setLineDash([]);
+  if(cursorT!==null && cursorT>=t0 && cursorT<=t1){ const x=padL+(cursorT-t0)/(t1-t0)*w; ctx.strokeStyle=C.text; ctx.globalAlpha=.6; ctx.beginPath(); ctx.moveTo(x,0); ctx.lineTo(x,H); ctx.stroke(); ctx.globalAlpha=1; }
+  ctx.restore();
+  // values at the cursor, else at the right edge of the view (the newest sample when following)
+  let i=Math.min(s.len-1,s.lower((cursorT!==null?cursorT:t1)-off));
+  if(i>0 && P.kind==="f" && s.cols.f[0][i]!==s.cols.f[0][i]) i--;          // a skipped reading: show the one before
+  if(i<0){ P.vals.innerHTML=""; return; }
+  const fmt=(v,d)=>v!==v?"–":v.toFixed(d);
+  if(P.kind==="f") P.vals.innerHTML=s.cols.f.map((a,k)=>'<i class="c'+(k+1)+'">'+(p.pins[k]!==undefined?"A"+p.pins[k]:"ch"+(k+1))+" "+fmt(a[i],0)+"</i>").join("");
+  else { const a=P.kind==="a"?s.cols.a:s.cols.g, d=P.kind==="a"?3:1;
+    P.vals.innerHTML='<i class="cx">x '+fmt(a[0][i],d)+'</i><i class="cy">y '+fmt(a[1][i],d)+'</i><i class="cz">z '+fmt(a[2][i],d)+'</i>'; }
+}
+function drawOverview(t0,t1){
+  const cv=$("over"), [W,H,r]=sizeCanvas(cv), ctx=cv.getContext("2d"); ctx.clearRect(0,0,W,H);
+  const [lo,hi]=extent(); const span=Math.max(hi-lo,1e-3);
+  $("o0").textContent=lo.toFixed(1)+" s"; $("o1").textContent=hi.toFixed(1)+" s";
+  ctx.fillStyle=C.grid; ctx.fillRect(0,0,W,H);
+  ["L","R"].forEach((side,j)=>{ const p=pods[side], s=p.s; if(!s||!s.len) return;
+    const off=tOff(p), half=H/2, y0=j*half; ctx.strokeStyle=side==="L"?C.L:C.R; ctx.lineWidth=1; ctx.beginPath();
+    let k=0; const T=s.cols.t;
+    for(let px=0;px<W;px++){ const te=lo+(px+1)/W*span-off; let m=0, any=false;
+      while(k<s.len && T[k]<te){ const v=s.nch? s.cols.f[0][k]/4095 : Math.min(1,Math.hypot(s.cols.a[0][k],s.cols.a[1][k],s.cols.a[2][k])/8); if(v>m) m=v; any=true; k++; }
+      if(any){ ctx.moveTo(px+0.5,y0+half-1); ctx.lineTo(px+0.5,y0+half-1-m*(half-3)); } }
+    ctx.stroke(); });
+  const x0=(t0-lo)/span*W, x1=(t1-lo)/span*W;
+  ctx.strokeStyle=C.text; ctx.lineWidth=1.5*r; ctx.strokeRect(Math.max(0,x0),1,Math.max(2,Math.min(W,x1)-Math.max(0,x0)),H-2);
+}
+function frame(){
+  requestAnimationFrame(frame);
+  if(!dirty && !(follow && !frozen && (demo.on || Object.values(pods).some(p=>p.dev)))) return;
+  dirty=false;
+  const [t0,t1]=viewRange();
+  for(const P of panels) drawPanel(P,t0,t1);
+  drawOverview(t0,t1);
+  $("a0").textContent=t0.toFixed(2)+" s"; $("a1").textContent=t1.toFixed(2)+" s";
+}
+
+/* pointer: drag pans, a tap sets the cursor, wheel / pinch zooms */
+function hookCanvas(cv){
+  let down=null, pts=new Map(), pinch0=null;
+  const tAt=x=>{ const [t0,t1]=viewRange(), r=window.devicePixelRatio||1, padL=40, w=cv.clientWidth-padL-2/r; return t0+(x-padL)/w*(t1-t0); };
+  cv.addEventListener("pointerdown",e=>{ pts.set(e.pointerId,e.clientX); cv.setPointerCapture(e.pointerId);
+    if(pts.size===2){ const xs=[...pts.values()]; pinch0={d:Math.abs(xs[0]-xs[1]), len:viewLen, c:tAt((xs[0]+xs[1])/2-cv.getBoundingClientRect().left)}; down=null; return; }
+    const [t0,t1]=viewRange(); down={x:e.clientX, t0, t1, moved:false}; });
+  cv.addEventListener("pointermove",e=>{ if(!pts.has(e.pointerId)) return; pts.set(e.pointerId,e.clientX);
+    if(pinch0 && pts.size===2){ const xs=[...pts.values()], d=Math.max(10,Math.abs(xs[0]-xs[1])); if(viewLen<=0) viewLen=extent()[1]-extent()[0];
+      viewLen=Math.max(0.2,pinch0.len*pinch0.d/d); viewEnd=pinch0.c+viewLen/2; follow=false; dirty=true; syncWin(); return; }
+    if(!down) return; const dx=e.clientX-down.x; if(Math.abs(dx)>5) down.moved=true;
+    if(down.moved){ if(viewLen<=0){ viewLen=down.t1-down.t0; }
+      const w=cv.clientWidth-42; viewEnd=down.t1-dx/w*(down.t1-down.t0); follow=false; dirty=true; syncWin(); } });
+  const up=e=>{ pts.delete(e.pointerId); if(pts.size<2) pinch0=null;
+    if(down && !down.moved){ cursorT=tAt(e.clientX-cv.getBoundingClientRect().left); dirty=true; } down=null; };
+  cv.addEventListener("pointerup",up); cv.addEventListener("pointercancel",up);
+  cv.addEventListener("wheel",e=>{ e.preventDefault(); const c=tAt(e.clientX-cv.getBoundingClientRect().left), [t0,t1]=viewRange();
+    const len=Math.max(0.2,(t1-t0)*Math.pow(1.0015,e.deltaY)); viewEnd=c+(t1-c)*len/(t1-t0); viewLen=len; follow=false; dirty=true; syncWin(); },{passive:false});
+}
+function syncWin(){ const sel=$("win"); const m=[...sel.options].find(o=>+o.value===Math.round(viewLen)); sel.value=m?m.value:""; }
+$("over").addEventListener("click",e=>{ const [lo,hi]=extent(), cv=$("over"), f=(e.clientX-cv.getBoundingClientRect().left)/cv.clientWidth;
+  if(viewLen<=0) viewLen=10; viewEnd=lo+f*(hi-lo)+viewLen/2; follow=false; dirty=true; syncWin(); });
+
+/* ======================= pod status lines ======================= */
+function paintPods(){
+  const host=$("pods"); host.innerHTML="";
+  for(const side of ["L","R"]){
+    const p=pods[side]; if(!p.src && !p.dev) continue;
+    const d=document.createElement("div"); d.className="podst "+side;
+    let chip=p.src==="demo"?'<span class="chip sim">simulated</span>':p.dev?'<span class="chip on">live</span>':p.src==="file"?'<span class="chip">file</span>':'<span class="chip">off</span>';
+    if(p.rec) chip+='<span class="chip rec">recording</span>';
+    let body="";
+    if(p.src==="file" && p.file){ const F=p.file;
+      body=p.name+'<br><span class="k">'+(p.fw||"?")+" · session "+F.session+" · "+F.samples+" samples · "+F.dur.toFixed(1)+" s · "+p.rate.toFixed(2)+" Hz"
+          +(p.chip?" · chip "+p.chip:"")+(F.fileSide!=="L"&&F.fileSide!=="R"?" · no side in file":"")+"</span>"
+          +'<br><span class="k">'+(F.end?"END ok, "+F.end.lost+" B lost":"no END")+" · "+F.gaps+" gap(s) · "+(p.nch?p.nch+" pressure channel(s) A"+p.pins.join(", A"):"no pressure data")+" · "+p.marks.length+" mark(s)</span>";
+    } else {
+      body=(p.name||NAMES[side])+'<br><span class="k">'+(p.rate?p.rate.toFixed(1)+" Hz":"")+(p.vbat?" · battery "+(p.vbat/1000).toFixed(2)+" V":"")
+          +" · "+p.pkts+" packets"+(p.lostLive?" · "+p.lostLive+" live samples missed":"")+(p.chip?" · chip "+p.chip:"")+"</span>";
+    }
+    d.innerHTML="<b>"+(side==="L"?"Left":"Right")+"</b>"+chip+"<br>"+body;
+    host.appendChild(d);
+  }
+  const live=Object.values(pods).some(p=>p.dev)||demo.on;
+  ["rec","stop","mark","list","erase","stat"].forEach(id=>$(id).disabled=!live);
+  $("freeze").classList.toggle("on",frozen); $("freeze").textContent=frozen?"Frozen":"Freeze";
+  $("live").classList.toggle("on",follow && !frozen);
+  $("demo").classList.toggle("on",demo.on); $("demo").textContent=demo.on?"Stop demo":"Demo";
+  $("cL").textContent=pods.L.dev?"Disconnect left":"Connect left"; $("cR").textContent=pods.R.dev?"Disconnect right":"Connect right";
+  $("alignRow").style.display=(pods.L.src==="file"||pods.R.src==="file")?"":"none";
+}
+
+/* ======================= CSV export =======================
+   Everything loaded or received, in units: one row per sample and foot. */
+function exportCsv(){
+  const rows=["side,sample,t_s,ax_g,ay_g,az_g,gx_dps,gy_dps,gz_dps,fsr1,fsr2,fsr3"];
+  let n=0;
+  for(const side of ["L","R"]){ const p=pods[side], s=p.s; if(!s) continue; const c=s.cols, off=tOff(p);
+    for(let i=0;i<s.len;i++){ const f=[0,1,2].map(k=>k<s.nch&&c.f[k][i]===c.f[k][i]?c.f[k][i]:"");
+      rows.push(side+","+c.n[i]+","+(c.t[i]+off).toFixed(5)+","+c.a[0][i].toFixed(4)+","+c.a[1][i].toFixed(4)+","+c.a[2][i].toFixed(4)+","
+               +c.g[0][i].toFixed(2)+","+c.g[1][i].toFixed(2)+","+c.g[2][i].toFixed(2)+","+f.join(",")); n++; } }
+  if(!n){ note("Nothing to export yet.","warn"); return; }
+  const blob=new Blob([rows.join("\n")+"\n"],{type:"text/csv"}), a=document.createElement("a");
+  a.href=URL.createObjectURL(blob); a.download="kine_raw_"+new Date().toISOString().slice(0,19).replace(/[:T]/g,"-")+".csv";
+  document.body.appendChild(a); a.click(); setTimeout(()=>{ URL.revokeObjectURL(a.href); a.remove(); },1000);
+  note("Exported "+n+" rows"+(Object.values(pods).some(p=>p.dev||p.src==="demo")?" (live: every 4th sample; the full rate is on the pods)":"")+".","ok");
+}
+
+/* ======================= buttons ======================= */
+$("cL").onclick=()=>connect("L"); $("cR").onclick=()=>connect("R");
+$("open").onclick=()=>$("file").click();
+$("file").onchange=e=>{ openFiles([...e.target.files]); e.target.value=""; };
+$("demo").onclick=()=>demo.on?stopDemo():startDemo();
+$("clear").onclick=()=>{ if(demo.on) stopDemo(); for(const p of Object.values(pods)){ if(p.dev){ try{ p.dev.gatt.disconnect(); }catch(e){} } Object.assign(p,newPod(p.side)); }
+  offsetS=0; $("off").value="0"; cursorT=null; follow=true; viewEnd=null; layout(); note(""); };
+$("off").oninput=e=>{ offsetS=+e.target.value||0; dirty=true; };
+$("stomp").onclick=alignStomps;
+$("swap").onclick=()=>{ const a=pods.L, b=pods.R; pods.L=b; pods.R=a; pods.L.side="L"; pods.R.side="R"; layout(); note("Feet swapped.","ok"); };
+$("rec").onclick=()=>forPods("Rf","Record");
+$("stop").onclick=()=>forPods("Rf0","Stop");
+$("mark").onclick=()=>forPods("Rm","Mark");
+$("list").onclick=()=>forPods("Rl","List");
+$("stat").onclick=()=>forPods("s","Status");
+$("erase").onclick=()=>{
+  const ps=demo.on?Object.values(pods):connected();
+  if(!ps.length){ note("Erase needs a connected pod.","warn"); return; }
+  if(ps.some(p=>p.rec)){ note("A pod is recording: stop it first. Erase refused.","bad"); return; }
+  if(!confirm("Erase ALL recordings on the "+ps.map(p=>WORD[p.side]).join(" and ")+" pod"+(ps.length>1?"s":"")+"? Download them first: this cannot be undone.")) return;
+  forPods("RE","Erase");
+};
+$("freeze").onclick=()=>{ frozen=!frozen; if(frozen){ viewEnd=viewRange()[1]; } else follow=true; paintPods(); dirty=true; };
+$("live").onclick=()=>{ follow=true; frozen=false; paintPods(); dirty=true; };
+$("win").onchange=e=>{ setWindow(+e.target.value); if(+e.target.value===0) follow=false; paintPods(); };
+$("zin").onclick=()=>{ const [a,b]=viewRange(); setWindow(Math.max(0.2,(b-a)/2)); syncWin(); };
+$("zout").onclick=()=>{ const [a,b]=viewRange(); setWindow((b-a)*2); syncWin(); };
+$("csv").onclick=exportCsv;
+window.addEventListener("resize",()=>{ dirty=true; });
+setInterval(paintPods,1000);
+
+layout(); requestAnimationFrame(frame);
+if(location.hash==="#demo") startDemo();
+</script>
+</body>
+</html>

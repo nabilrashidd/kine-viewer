@@ -13,6 +13,7 @@
   --bg:#0E1116; --surface:#161B22; --raised:#232B36; --line:#2A3340; --grid:#1E2630; --text:#E6EAF1; --muted:#8C99AB; --dim:#5F6B7C;
   --left:#4EA8FF; --right:#FF8A3D; --ok:#54DE93; --warn:#FFC24E; --bad:#FF5A5F;
   --x:#FF6B6B; --y:#5BD68A; --z:#5BA8FF; --f1:#E6EAF1; --f2:#C792EA; --f3:#FFD166;
+  --ic:#FFC24E; --to:#C792EA; --stance:rgba(255,255,255,.06); --push:rgba(230,234,241,.10);
   --f-display:"Archivo","Helvetica Neue",Helvetica,Arial,sans-serif;
   --f-body:"IBM Plex Sans","Helvetica Neue",Helvetica,Arial,sans-serif;
   --f-mono:"IBM Plex Mono","SF Mono",Menlo,Consolas,monospace;
@@ -69,7 +70,12 @@ label.l{font-size:12px;color:var(--muted)}
 .vals{font-family:var(--f-mono);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .vals i{font-style:normal;margin-left:8px} .cx{color:var(--x)} .cy{color:var(--y)} .cz{color:var(--z)} .c1{color:var(--f1)} .c2{color:var(--f2)} .c3{color:var(--f3)}
 canvas{display:block;width:100%;touch-action:pan-y}
-canvas.plot{height:118px} canvas.over{height:44px;cursor:pointer}
+canvas.plot{height:118px} canvas.over{height:44px;cursor:pointer} canvas.bstrip{height:18px;margin-top:4px}
+.legend{font-size:12px;color:var(--muted);display:flex;flex-wrap:wrap;gap:4px 14px;margin:4px 0}
+.legend i{display:inline-block;width:14px;height:0;border-top:2px solid;vertical-align:middle;margin-right:5px}
+#gaitTbl table{width:100%;border-collapse:collapse;font-size:13px}
+#gaitTbl th,#gaitTbl td{padding:5px 8px;text-align:right;border-bottom:1px solid var(--line)} #gaitTbl th{font-weight:500;color:var(--muted);font-size:12px}
+#gaitTbl td{font-family:var(--f-mono)} #gaitTbl th:nth-child(-n+2),#gaitTbl td:nth-child(-n+2){text-align:left}
 .axis{font-family:var(--f-mono);font-size:11px;color:var(--dim);display:flex;justify-content:space-between;margin-top:2px}
 .empty{color:var(--muted);font-size:13px;padding:24px 4px;text-align:center}
 #log{font-family:var(--f-mono);font-size:11px;color:var(--muted);white-space:pre-wrap;max-height:150px;overflow:auto;margin:0}
@@ -139,10 +145,19 @@ input[type=file]{display:none}
     <button class="btn" id="csv">Export CSV</button>
   </div>
   <p class="what">Sensor axes, raw counts × the sensor's scale: nothing removed (no bias, no mounting). Pressure in ADC counts, 0–4095 = 0–VDD (~3.3 V). Drag to pan, wheel or pinch to zoom, tap for values.</p>
+  <div class="legend" id="glegend" style="display:none"><span><i style="border-color:var(--ic);border-top-style:dashed"></i>IC, landing (IMU)</span><span><i style="border-color:var(--to);border-top-style:dashed"></i>TO, toe-off (IMU)</span>
+    <span><i style="border-color:var(--to)"></i>TO (toe sensor)</span><span>shaded: stance (IMU) / push-off (toe sensor)</span><span>top strip: bouts</span></div>
   <canvas class="over" id="over"></canvas>
   <div class="axis"><span id="o0"></span><span id="o1"></span></div>
   <div class="plots" id="plots"><div class="empty">Connect a pod, open recordings, or start the demo.</div></div>
   <div class="axis"><span id="a0"></span><span id="a1"></span></div>
+</div>
+
+<div class="card" id="gaitCard" style="display:none">
+  <h2>Gait cycles (opened files)</h2>
+  <div id="gaitTbl"></div>
+  <div class="row" style="margin-top:8px"><button class="btn" id="csvS">Export strides CSV</button><button class="btn" id="csvB">Export bouts CSV</button></div>
+  <p class="what">Same rules as <b>tools/gaitseg.py</b> and raw_label.html: IMU steps by the firmware's step finder (landing = impact after the swing, toe-off = push-off at half its peak), toe-off also from the toe sensor (its fall through half its loaded level). The toe sensor does not see the heel strike, so landing comes from the IMU only. <b>Running:</b> on the 27 Nov files the landing rule lands on the push-off, ~230 ms after the real impact (stance % too low); a video will settle it. Bouts: gait = at least 4 regular strides, turning = more than 45° per stride.</p>
 </div>
 
 <div class="card">
@@ -153,6 +168,236 @@ input[type=file]{display:none}
 
 <script>
 "use strict";
+/* Gait events for opened files: the GAITSEG block of raw_label.html, byte for
+   byte (tools/gaitseg_check.js checks that it is identical there and that it
+   gives the same events as tools/gaitseg.py), in its own scope. */
+const GS=(function(){
+/* ============================== BEGIN GAITSEG ==============================
+   The same rules as tools/gaitseg.py, line for line; tools/gaitseg_check.js
+   runs this block in node and compares its events with the Python output. */
+const GP={fsr_on:0.75, fsr_off:0.50, fsr_level_pct:99.0, fsr_min_on_s:0.030, fsr_min_gap_s:0.050, match_s:0.150,
+  gait_min_strides:4, gait_max_stride_s:2.5, gait_tol:0.30, turn_deg:45.0,
+  still_block_s:1.0, still_gyro_range:4.0, still_gyro_mean:10.0, still_acc_range:0.050, still_min_s:2.0};
+
+/* KREC: 1 header, 2 IMU (gx gy gz ax ay az counts), 3 TIME, 7 events, 8 FSR
+   (raw-r1, even length), 10 END. Times from the TIME anchors as krec.py. */
+function parseKrec(buf){
+  const u8=new Uint8Array(buf), dv=new DataView(buf);
+  const H={}, imuN=[], imuOff=[], time=[], fsr=new Map(), events=[]; let nch=0, end=null, i=0;
+  while(i+2<=u8.length){
+    const t=u8[i], ln=u8[i+1], a=i+2;
+    if(t===0xFF||t===0||a+ln>u8.length) break;
+    if(t===1 && H.odr===undefined){
+      H.ver=u8[a+4]; H.startUs=dv.getUint32(a+8,true); H.startN=dv.getUint32(a+12,true); H.odr=dv.getFloat32(a+16,true);
+      H.aLsb=dv.getFloat32(a+24,true); H.gLsb=dv.getFloat32(a+28,true);
+      H.fw=String.fromCharCode(...u8.subarray(a+78,a+86)).replace(/\0.*$/,""); H.side=ln>=95?String.fromCharCode(u8[a+86]):"?";
+    } else if(t===2){ const first=dv.getUint32(a,true), n=u8[a+4]; for(let k=0;k<n;k++){ imuN.push(first+k); imuOff.push(a+5+12*k); } }
+    else if(t===3) time.push([dv.getUint32(a,true), dv.getUint32(a+4,true), dv.getFloat32(a+8,true)]);
+    else if(t===7) events.push({code:u8[a], us:dv.getUint32(a+1,true), n:dv.getUint32(a+5,true)});
+    else if(t===8 && ln%2===0){ const first=dv.getUint32(a,true), n=u8[a+4], c=u8[a+5]; nch=Math.max(nch,c);
+      for(let k=0;k<n;k++) fsr.set(first+k, dv.getUint16(a+6+2*k*c,true)); }
+    else if(t===10) end=true;
+    i=a+ln;
+  }
+  if(H.odr===undefined) throw new Error("no KREC header");
+  // the clock: nearest anchor at or before the sample, unwrapped
+  let wrap=0, prev=null; const tu=time.map(x=>{ if(prev!==null && x[1]<prev-2147483648) wrap+=4294967296; prev=x[1]; return x[1]+wrap; });
+  const sampleUs=n=>{ if(!time.length) return H.startUs+(n-H.startN)*1e6/H.odr;
+    let lo=0, hi=time.length-1; if(n<time[0][0]) return tu[0]+(n-time[0][0])*1e6/time[0][2];
+    while(lo<hi){ const m=(lo+hi+1)>>1; if(time[m][0]<=n) lo=m; else hi=m-1; } return tu[lo]+(n-time[lo][0])*1e6/time[lo][2]; };
+  // samples in order, first copy of each index (as krec.py's np.unique)
+  const ord=imuN.map((n,k)=>k).sort((x,y)=>imuN[x]-imuN[y]||x-y), keep=[];
+  for(const k of ord) if(!keep.length || imuN[keep[keep.length-1]]!==imuN[k]) keep.push(k);
+  const N=keep.length, n=new Float64Array(N), t=new Float64Array(N), g=[new Float64Array(N),new Float64Array(N),new Float64Array(N)],
+        acc=[new Float64Array(N),new Float64Array(N),new Float64Array(N)], f=new Float64Array(N);
+  const us0=N?sampleUs(imuN[keep[0]]):0;
+  for(let j=0;j<N;j++){ const k=keep[j], o=imuOff[k]; n[j]=imuN[k]; t[j]=(sampleUs(n[j])-us0)/1e6;
+    for(let c=0;c<3;c++){ g[c][j]=dv.getInt16(o+2*c,true)*H.gLsb; acc[c][j]=dv.getInt16(o+6+2*c,true)*H.aLsb; }
+    const v=fsr.get(n[j]); f[j]=v===undefined?0xFFFF:v; }
+  const ev=events.map(e=>({code:e.code, n:e.n, t:(e.code===4||e.code===5?(sampleUs(e.n)-us0):(e.us-us0))/1e6}));
+  return {H, n, t, g, acc, f, nfsr:nch, events:ev, end, N};
+}
+
+/* RhythmSteps (core.inc), sample for sample */
+function Rhythm(){
+  Object.assign(this,{lobeDps:100, minLobeS:0.10, landWinS:0.30, impactG:2.0, ruleMaxT:2.5, ruleGap:0.45, rulePeak:0.4,
+    C:[0,0,0,0,0,0], ax:[0.30,0.90,0.30], covW:0, covTick:0, sm:new Array(16).fill(0), smN:0, smI:0, smFill:0, smSum:0,
+    ad:new Array(8).fill(0), dN:0, adI:0, inn:[false,false], s0:[0,0], lastNonPos:[0,0], toCand:[0,0], peak:[0,0], durEma:[0,0],
+    sw:-1, impOpen:[false,false], impEnd:[0,0], impMax:[0,0], impEma:[0,0], exPk:[0,0], donePk:[0,0], exHalf:[0,0], doneHalf:[0,0], doneEnd:[0,0],
+    waitLand:false, swEnd:0, swTo:0, landBest:0, landMaxN:0, landMax:0, a1:0, a2:0, hN:[0,0,0,0], hPk:[0,0,0,0], hK:0, steps:[]});
+}
+Rhythm.med3=(a,b,c)=>a>b?(b>c?b:(a>c?c:a)):(a>c?a:(b>c?c:b));
+Rhythm.med4=v=>{ const s=v.slice().sort((x,y)=>x-y); return 0.5*(s[1]+s[2]); };
+Rhythm.prototype.update=function(n,fs,w,a){
+  if(fs<50) return;
+  if(!this.smN){ this.smN=Math.max(1,Math.min(16,Math.floor(fs/40))); this.dN=Math.floor(this.smN/2); if(this.dN>=8) this.dN=7; }
+  const wn=Math.sqrt(w[0]*w[0]+w[1]*w[1]+w[2]*w[2]);
+  if(wn>50){
+    this.covW+=1; const k=this.covW<10*fs?1/this.covW:1/(10*fs), C=this.C;
+    const m6=[w[0]*w[0],w[1]*w[1],w[2]*w[2],w[0]*w[1],w[0]*w[2],w[1]*w[2]];
+    for(let i=0;i<6;i++) C[i]+=k*(m6[i]-C[i]);
+    if(++this.covTick>=64){ this.covTick=0;
+      for(let it=0;it<2;it++){ const ax=this.ax, v=[C[0]*ax[0]+C[3]*ax[1]+C[4]*ax[2], C[3]*ax[0]+C[1]*ax[1]+C[5]*ax[2], C[4]*ax[0]+C[5]*ax[1]+C[2]*ax[2]];
+        const l=Math.sqrt(v[0]*v[0]+v[1]*v[1]+v[2]*v[2]); if(l>1e-6) this.ax=[v[0]/l,v[1]/l,v[2]/l]; } }
+  }
+  const ax=this.ax, p0=w[0]*ax[0]+w[1]*ax[1]+w[2]*ax[2];
+  this.smSum+=p0-this.sm[this.smI]; this.sm[this.smI]=p0; this.smI=(this.smI+1)%this.smN; if(this.smFill<this.smN) this.smFill++;
+  const p=this.smSum/this.smFill;
+  this.ad[this.adI]=a; this.adI=(this.adI+1)%(this.dN+1); const aNow=this.ad[this.adI];
+  if(n<=this.dN) return;
+  const m=n-this.dN;
+  if(this.covW<fs) return;
+  if(this.waitLand){
+    if(this.a1>this.impactG && this.a1>=this.a2 && this.a1>=aNow) this.landBest=m-1;
+    if(aNow>this.landMax){ this.landMax=aNow; this.landMaxN=m; }
+    this.a2=this.a1; this.a1=aNow;
+    if((m-this.swEnd)>=this.landWinS*fs){ this.waitLand=false; this.emit(this.landBest?this.landBest:this.landMaxN); }
+  }
+  for(let i=0;i<2;i++) if(this.impOpen[i]){
+    if(aNow>this.impMax[i]) this.impMax[i]=aNow;
+    if(m>=this.impEnd[i]){ this.impOpen[i]=false; this.impEma[i]=this.impEma[i]>0?this.impEma[i]+0.2*(this.impMax[i]-this.impEma[i]):this.impMax[i]; }
+  }
+  for(let i=0;i<2;i++){ const q=i?-p:p;
+    if(q>0){ if(q>this.exPk[i]){ this.exPk[i]=q; this.exHalf[i]=0; } else if(!this.exHalf[i] && q<=0.5*this.exPk[i]) this.exHalf[i]=m; }
+    else if(this.exPk[i]>0){ this.donePk[i]=this.exPk[i]; this.doneHalf[i]=this.exHalf[i]?this.exHalf[i]:m; this.doneEnd[i]=m; this.exPk[i]=0; this.exHalf[i]=0; }
+  }
+  for(let i=0;i<2;i++){ const q=i?-p:p;
+    if(q<=0) this.lastNonPos[i]=m;
+    if(!this.inn[i]){
+      if(q>this.lobeDps){ this.inn[i]=true; this.s0[i]=m; this.peak[i]=q; const o=1-i;
+        this.toCand[i]=(this.donePk[o]>=this.lobeDps && (m-this.doneEnd[o])<0.1*fs)?this.doneHalf[o]:this.lastNonPos[i]; }
+      continue;
+    }
+    if(q>this.peak[i]) this.peak[i]=q;
+    if(q>this.lobeDps) continue;
+    this.inn[i]=false;
+    const dur=(m-this.s0[i])/fs;
+    if(dur<this.minLobeS) continue;
+    this.durEma[i]=this.durEma[i]>0?this.durEma[i]+0.2*(dur-this.durEma[i]):dur;
+    this.impOpen[i]=true; this.impEnd[i]=m+Math.floor(0.15*fs); this.impMax[i]=0;
+    if(this.durEma[1-i]<=0) continue;
+    const r=this.durEma[0]/this.durEma[1];
+    if(r>1.25) this.sw=0; else if(r<0.8) this.sw=1;
+    else if(this.impEma[1]>0 && this.impEma[0]>2*this.impEma[1]) this.sw=0;
+    else if(this.impEma[0]>0 && this.impEma[1]>2*this.impEma[0]) this.sw=1;
+    else if(this.sw<0) this.sw=this.durEma[0]>=this.durEma[1]?0:1;
+    if(i!==this.sw) continue;
+    this.swing(i,m,fs);
+  }
+};
+Rhythm.prototype.swing=function(i,m,fs){
+  const c=this.s0[i]+Math.floor((m-this.s0[i])/2);
+  if(this.hK>=4){ const dt=[0,1,2].map(j=>(this.hN[j+1]-this.hN[j])/fs), T=Rhythm.med3(dt[0],dt[1],dt[2]), H=Rhythm.med4(this.hPk);
+    if(T<this.ruleMaxT && ((c-this.hN[3])/fs<this.ruleGap*T || this.peak[i]<this.rulePeak*H)) return; }
+  if(this.hK<4){ this.hN[this.hK]=c; this.hPk[this.hK]=this.peak[i]; this.hK++; }
+  else { this.hN=this.hN.slice(1).concat([c]); this.hPk=this.hPk.slice(1).concat([this.peak[i]]); }
+  if(this.waitLand){ this.waitLand=false; this.emit(this.landBest?this.landBest:this.landMaxN); }
+  this.waitLand=true; this.swEnd=m; this.swTo=this.toCand[i]; this.landBest=0; this.landMax=0; this.landMaxN=m; this.a1=this.a2=0;
+};
+Rhythm.prototype.emit=function(ic){ this.steps.push([ic,this.swTo]); };
+
+function imuEvents(R){
+  const N=R.N, odr=R.H.odr, nRate=Math.floor(odr)+2, rh=new Rhythm();
+  let zero=[0,0,0], blkN=0, bs=[0,0,0], bmin=[0,0,0], bmax=[0,0,0], amin=0, amax=0;
+  for(let k=0;k<N;k++){
+    const n=k+1, fs=n<=nRate?416:odr, wD=[R.g[0][k],R.g[1][k],R.g[2][k]];
+    const accN=Math.sqrt(R.acc[0][k]**2+R.acc[1][k]**2+R.acc[2][k]**2);
+    if(blkN===0){ bs=[0,0,0]; bmin=[1e9,1e9,1e9]; bmax=[-1e9,-1e9,-1e9]; amin=1e9; amax=-1e9; }
+    for(let i=0;i<3;i++){ bs[i]+=wD[i]; if(wD[i]<bmin[i]) bmin[i]=wD[i]; if(wD[i]>bmax[i]) bmax[i]=wD[i]; }
+    if(accN<amin) amin=accN; if(accN>amax) amax=accN;
+    blkN++;
+    if(blkN>=Math.floor(fs+0.5)){ let still=amax-amin<0.050; const mean=bs.map(x=>x/blkN);
+      for(let i=0;i<3;i++) if(bmax[i]-bmin[i]>4.0 || Math.abs(mean[i])>=10.0) still=false;
+      if(still) zero=mean; blkN=0; }
+    rh.update(n,fs,[wD[0]-zero[0],wD[1]-zero[1],wD[2]-zero[2]],accN);
+  }
+  return {steps:rh.steps.filter(s=>s[0]>=1&&s[1]>=1).map(s=>[s[0]-1,s[1]-1]), ax:rh.ax, sw:rh.sw};
+}
+
+function percentile(v,p){ const s=Float64Array.from(v).sort(), x=(s.length-1)*p/100, lo=Math.floor(x), hi=Math.ceil(x); return s[lo]+(s[hi]-s[lo])*(x-lo); }
+function median(v){ return percentile(v,50); }
+
+function fsrEvents(R){
+  const f=R.f, valid=[]; for(let i=0;i<R.N;i++) if(f[i]!==0xFFFF) valid.push(f[i]);
+  if(!valid.length || !R.nfsr) return {ev:[], lev:{}};
+  const level=percentile(valid,GP.fsr_level_pct), hi=GP.fsr_on*level, lo=GP.fsr_off*level, fs=R.H.odr, n=R.n;
+  const raw=[]; let on=null;
+  for(let i=0;i<R.N;i++){ const v=f[i]; if(v===0xFFFF) continue;
+    if(on===null && v>hi) on=i; else if(on!==null && v<lo){ raw.push([on,i]); on=null; } }
+  const merged=[];
+  for(const e of raw){ if(merged.length && (n[e[0]]-n[merged[merged.length-1][1]])/fs<GP.fsr_min_gap_s) merged[merged.length-1][1]=e[1]; else merged.push(e.slice()); }
+  return {ev:merged.filter(e=>(n[e[1]]-n[e[0]])/fs>=GP.fsr_min_on_s), lev:{level, on:hi, off:lo}};
+}
+
+function analyse(R,side){
+  const fs=R.H.odr, t=R.t, n=R.n, N=R.N;
+  const a=new Float64Array(N), gn=new Float64Array(N);
+  for(let i=0;i<N;i++){ a[i]=Math.sqrt(R.acc[0][i]**2+R.acc[1][i]**2+R.acc[2][i]**2); gn[i]=Math.sqrt(R.g[0][i]**2+R.g[1][i]**2+R.g[2][i]**2); }
+  const ie=imuEvents(R), steps=ie.steps, ax=ie.ax, sgn=ie.sw===1?-1:1;
+  const main=new Float64Array(N); for(let i=0;i<N;i++) main[i]=R.g[0][i]*ax[0]+R.g[1][i]*ax[1]+R.g[2][i]*ax[2];
+  const fe=fsrEvents(R), ev=fe.ev, fsrTo=ev.map(e=>t[e[1]]);
+  // still blocks
+  const still=new Uint8Array(N), blk=Math.round(fs*GP.still_block_s);
+  for(let k=0;k+blk<=N;k+=blk){ let ok=true, arange;
+    let amn=1e9, amx=-1e9; for(let i=k;i<k+blk;i++){ if(a[i]<amn) amn=a[i]; if(a[i]>amx) amx=a[i]; }
+    for(let c=0;c<3&&ok;c++){ let mn=1e9, mx=-1e9, s=0; for(let i=k;i<k+blk;i++){ const v=R.g[c][i]; if(v<mn) mn=v; if(v>mx) mx=v; s+=v; }
+      if(mx-mn>GP.still_gyro_range || Math.abs(s/blk)>=GP.still_gyro_mean) ok=false; }
+    arange=amx-amn; if(ok && arange<GP.still_acc_range) for(let i=k;i<k+blk;i++) still[i]=1; }
+  // strides
+  const S=[];
+  for(let j=0;j+1<steps.length;j++){ const ic=steps[j][0], ic2=steps[j+1][0], to2=steps[j+1][1]; if(ic<to2 && to2<ic2) S.push({ic, to:to2, ic2}); }
+  const st=S.map(s=>t[s.ic2]-t[s.ic]), reg=S.map((s,k)=>{ const med=median(st.slice(Math.max(0,k-2),k+3)); return st[k]<GP.gait_max_stride_s && Math.abs(st[k]-med)<=GP.gait_tol*med; });
+  const q=Math.max(1,Math.floor(0.05*fs));
+  for(const s of S){ const i0=s.ic, i1=s.to;
+    if(i1-i0>q){ let best=Infinity, kb=i0, sum=0; for(let i=i0;i<i0+q;i++) sum+=gn[i];
+      for(let i=i0;i+q<=i1;i++){ if(i>i0) sum+=gn[i+q-1]-gn[i-1]; const v=sum/q; if(v<best-1e-12){ best=v; kb=i; } }
+      const gv=[0,0,0]; for(let c=0;c<3;c++){ for(let i=kb;i<kb+q;i++) gv[c]+=R.acc[c][i]; gv[c]/=q; }
+      const l=Math.hypot(gv[0],gv[1],gv[2]); let yaw=0;
+      for(let i=s.ic;i<s.ic2;i++) yaw+=(R.g[0][i]*gv[0]+R.g[1][i]*gv[1]+R.g[2][i]*gv[2])/l;
+      s.turn=yaw/fs; } else s.turn=0; }
+  const bouts=[];
+  for(let k=0;k<S.length;){
+    if(!reg[k]){ k++; continue; }
+    let e=k; while(e+1<S.length && reg[e+1] && S[e+1].ic===S[e].ic2) e++;
+    if(e-k+1>=GP.gait_min_strides){ let j=k;
+      while(j<=e){ const turning=Math.abs(S[j].turn)>GP.turn_deg; let h=j; while(h+1<=e && (Math.abs(S[h+1].turn)>GP.turn_deg)===turning) h++;
+        bouts.push({type:turning?"turning":"gait", s0:j, s1:h, t0:t[S[j].ic], t1:t[S[h].ic2]}); j=h+1; } }
+    k=e+1;
+  }
+  for(let i=0;i<N;){ if(still[i]){ let j=i; while(j<N && still[j]) j++; if(t[j-1]-t[i]>=GP.still_min_s-1e-9) bouts.push({type:"still", t0:t[i], t1:t[j-1]}); i=j; } else i++; }
+  bouts.sort((x,y)=>x.t0-y.t0);
+  const full=[]; let cur=t[0];
+  for(const b of bouts){ if(b.t0-cur>0.5) full.push({type:"other", t0:cur, t1:b.t0}); full.push(b); cur=Math.max(cur,b.t1); }
+  if(t[N-1]-cur>0.5) full.push({type:"other", t0:cur, t1:t[N-1]});
+  full.forEach((b,k)=>b.id=k+1);
+  const rows=[];
+  for(const b of full){ if(b.type!=="gait" && b.type!=="turning") continue;
+    for(let j=b.s0;j<=b.s1;j++){ const s=S[j], ic=s.ic, to=s.to, ic2=s.ic2, stride=t[ic2]-t[ic], stance=t[to]-t[ic];
+      let imp=0; for(let i=Math.max(0,ic-Math.floor(0.03*fs));i<ic+Math.floor(0.05*fs)+1 && i<N;i++) if(a[i]>imp) imp=a[i];
+      let pk=-Infinity; for(let i=to;i<=ic2;i++){ const v=sgn*main[i]; if(v>pk) pk=v; }
+      let fto="", err="";
+      if(fsrTo.length){ let kk=0, d=Infinity; fsrTo.forEach((x,i)=>{ const dd=Math.abs(x-t[to]); if(dd<d){ d=dd; kk=i; } }); if(d<=GP.match_s){ fto=fsrTo[kk]; err=(t[to]-fto)*1000; } }
+      rows.push({side, bout:b.id, bout_type:b.type, ic_s:t[ic], to_s:t[to], ic_sample:n[ic], to_sample:n[to], stance_ms:stance*1000, swing_ms:(stride-stance)*1000,
+        stride_ms:stride*1000, stance_pct:100*stance/stride, cadence_spm:120/stride, strike:"n/a (toe sensor only)", impact_g:imp, swing_gyro_peak_dps:pk, turn_deg:s.turn, fsr_to_s:fto, to_err_ms:err});
+    } }
+  const imuTo=steps.map(s=>t[s[1]]), scores=[];
+  for(const b of full){ if(b.type!=="gait" && b.type!=="turning") continue;
+    const a0=b.t0-0.2, a1=b.t1+0.2, F=fsrTo.filter(x=>x>=a0&&x<=a1).sort((x,y)=>x-y), I=imuTo.filter(x=>x>=a0&&x<=a1).sort((x,y)=>x-y);
+    const pairs=[]; F.forEach((f,fi)=>I.forEach((x,ii)=>{ if(Math.abs(x-f)<=GP.match_s) pairs.push([Math.abs(x-f),fi,ii]); }));
+    pairs.sort((x,y)=>x[0]-y[0]||x[1]-y[1]||x[2]-y[2]);
+    const uf=new Set(), ui=new Set(), errs=[];
+    for(const [d,fi,ii] of pairs){ if(uf.has(fi)||ui.has(ii)) continue; uf.add(fi); ui.add(ii); errs.push((I[ii]-F[fi])*1000); }
+    const mean=errs.length?errs.reduce((x,y)=>x+y,0)/errs.length:null, sd=errs.length>1?Math.sqrt(errs.reduce((x,y)=>x+(y-mean)**2,0)/errs.length):null;
+    scores.push({bout:b.id, type:b.type, t0:b.t0, t1:b.t1, fsr_to:F.length, imu_to:I.length, found:errs.length, missed:F.length-errs.length, extra:I.length-errs.length,
+      to_err_mean_ms:mean, to_err_sd_ms:sd, to_err_med_ms:errs.length?median(errs):null, within_20ms:errs.filter(x=>Math.abs(x)<=20).length});
+  }
+  return {rows, bouts:full, scores, steps, fsr:ev, lev:fe.lev, ax, sw:ie.sw, main, a,
+    events:{imu:steps.map(s=>[n[s[0]],n[s[1]]]), fsr:ev.map(e=>[n[e[0]],n[e[1]]]), bouts:full.map(b=>({id:b.id,type:b.type,t0:b.t0,t1:b.t1}))}};
+}
+/* =============================== END GAITSEG =============================== */
+return {parseKrec, analyse, median};
+})();
+
 /* ======================= constants ======================= */
 const SVC="f5a30001-7b4a-4b5c-9a2e-2f6b1d0c8e10";
 const CHR_STATUS="f5a30003-7b4a-4b5c-9a2e-2f6b1d0c8e10";
@@ -165,7 +410,8 @@ const WORD={L:"left", R:"right"};
 const CSS=getComputedStyle(document.documentElement);
 const col=n=>CSS.getPropertyValue(n).trim();
 const C={x:col("--x"), y:col("--y"), z:col("--z"), f:[col("--f1"),col("--f2"),col("--f3")], grid:col("--grid"), line:col("--line"),
-         dim:col("--dim"), muted:col("--muted"), L:col("--left"), R:col("--right"), text:col("--text")};
+         dim:col("--dim"), muted:col("--muted"), L:col("--left"), R:col("--right"), text:col("--text"),
+         ic:col("--ic"), to:col("--to"), stance:col("--stance"), push:col("--push")};
 const $=id=>document.getElementById(id);
 const now=()=>performance.now()/1000;
 const T0=now();
@@ -199,7 +445,7 @@ function newPod(side){
           s:null, nch:1, pins:[1], aLsb:0.000488, gLsb:0.070, rate:416, vbat:0, rec:false, fw:"", chip:"",
           anchorT:0, anchorN:-1, firstT:0, firstN:-1, lastN:-1, pkts:0, lostLive:0, marks:[], file:null, baseT:0,
           // recorder state, from the pod's own replies
-          recSes:0, recT0:null, recFor:0, freeS:null, freeKB:null, saved:null, sessions:[], listing:false, erasing:false, recMsg:""};
+          gait:null, recSes:0, recT0:null, recFor:0, freeS:null, freeKB:null, saved:null, sessions:[], listing:false, erasing:false, recMsg:""};
 }
 const pods={L:newPod("L"), R:newPod("R")};
 let offsetS=0;                                 // added to the right foot's file times
@@ -393,7 +639,7 @@ async function openFiles(files){
   if(demo.on) stopDemo();
   const got=[];
   for(const f of files){
-    try{ got.push({f, r:parseKrec(await f.arrayBuffer())}); }
+    try{ const buf=await f.arrayBuffer(); got.push({f, buf, r:parseKrec(buf)}); }
     catch(e){ note(f.name+": "+e.message,"bad"); }
   }
   for(const g of got){
@@ -401,12 +647,22 @@ async function openFiles(files){
     if(!side) side=(!pods.L.s || pods.L.src!=="file") ? "L" : "R";
     const p=pods[side]; if(p.dev){ try{ p.dev.gatt.disconnect(); }catch(e){} }
     fileToPod(p,g.r,g.f.name);
+    try{ gaitFor(p,g.buf,side); }catch(e){ log(WORD[side]+": no gait events ("+e.message+")"); }
     log(WORD[side]+": "+g.f.name+" - "+(g.r.hdr.fw||"?")+", "+p.file.samples+" samples, "+p.file.dur.toFixed(1)+" s"
         +(g.r.hdr.side==="L"||g.r.hdr.side==="R"?"":" (no side in the file: put on the "+WORD[side]+")")
         +(p.file.problems.length?" - "+p.file.problems.join("; "):""));
   }
   if(got.length){ follow=false; viewEnd=null; layout(); note("Opened "+got.length+" file"+(got.length>1?"s":"")+". Line up the feet with the 3 stomps or the offset.","ok"); }
 }
+
+/* gait events of an opened file (raw_label.html / tools/gaitseg.py rules), as times on the file's own axis */
+function gaitFor(p,buf,side){
+  const R=GS.parseKrec(buf), A=GS.analyse(R,side), t=R.t;
+  p.gait={ic:A.steps.map(s=>t[s[0]]), to:A.steps.map(s=>t[s[1]]), push:A.fsr.map(e=>[t[e[0]],t[e[1]]]),
+          stance:A.rows.map(r=>[r.ic_s,r.to_s]), bouts:A.bouts, rows:A.rows, scores:A.scores};
+  log(WORD[side]+": "+A.steps.length+" IMU steps, "+A.fsr.length+" push-offs on the toe sensor, "+A.rows.length+" strides in gait bouts");
+}
+const BOUT_COL={gait:"rgba(84,222,147,.55)", turning:"rgba(255,194,78,.6)", still:"rgba(140,153,171,.35)", other:"rgba(95,107,124,.25)"};
 
 /* ======================= aligning two files by the stomps =======================
    A stomp: |a| above 2.5 g. A group: three within 4 s, each 0.25-2 s apart,
@@ -566,6 +822,7 @@ function layout(){
     const p=pods[side], colEl=document.createElement("div");
     colEl.className="col"; colEl.innerHTML='<div class="colh '+side+'">'+(side==="L"?"Left":"Right")+"</div>";
     host.appendChild(colEl);
+    if(p.gait){ const b=document.createElement("canvas"); b.className="bstrip"; colEl.appendChild(b); panels.push({side,kind:"b",cv:b}); hookCanvas(b); }
     const kinds=[["a","acceleration (g)"],["g","gyro (°/s)"]];
     if((p.s?p.s.nch:p.nch)>0) kinds.push(["f","pressure (counts)"]);
     for(const [k,title] of kinds){
@@ -601,7 +858,18 @@ function drawSeries(ctx,s,col,arr,t0,t1,off,x0,w,y,color,lw){
   ctx.stroke();
 }
 function niceStep(range,n){ const raw=range/n, p=Math.pow(10,Math.floor(Math.log10(raw))), m=raw/p; return (m<1.5?1:m<3?2:m<7?5:10)*p; }
+function drawBouts(P,t0,t1){
+  const p=pods[P.side], cv=P.cv, [W,H,r]=sizeCanvas(cv), ctx=cv.getContext("2d"); ctx.clearRect(0,0,W,H);
+  const off=tOff(p), padL=Math.round(40*r), w=W-padL-2, X=t=>padL+(t+off-t0)/(t1-t0)*w;
+  let lab="";
+  for(const b of p.gait.bouts){ const a=X(b.t0), c=X(b.t1); if(c<padL||a>W) continue;
+    ctx.fillStyle=BOUT_COL[b.type]; ctx.fillRect(Math.max(padL,a),2*r,Math.min(W,c)-Math.max(padL,a),H-4*r);
+    const mid=(Math.max(padL,a)+Math.min(W,c))/2; if(Math.min(W,c)-Math.max(padL,a)>60*r){ ctx.fillStyle=C.text; ctx.font=(10*r)+"px "+CSS.getPropertyValue("--f-mono");
+      const txt=b.id+" "+b.type; ctx.fillText(txt,mid-ctx.measureText(txt).width/2,H-5*r); } }
+  ctx.fillStyle=C.dim; ctx.font=(10*r)+"px "+CSS.getPropertyValue("--f-mono"); ctx.fillText("bouts",2*r,H-5*r);
+}
 function drawPanel(P,t0,t1){
+  if(P.kind==="b") return drawBouts(P,t0,t1);
   const p=pods[P.side], s=p.s, cv=P.cv, [W,H,r]=sizeCanvas(cv), ctx=cv.getContext("2d");
   ctx.clearRect(0,0,W,H);
   const off=tOff(p), padL=Math.round(40*r), w=W-padL-2, top=4*r, bot=H-4*r;
@@ -622,7 +890,18 @@ function drawPanel(P,t0,t1){
   if(P.kind==="a" && lo<1 && hi>1){ ctx.setLineDash([3*r,4*r]); ctx.strokeStyle=C.line; ctx.beginPath(); ctx.moveTo(padL,y(1)); ctx.lineTo(W,y(1)); ctx.stroke(); ctx.setLineDash([]); }
   if(!s) return;
   ctx.save(); ctx.beginPath(); ctx.rect(padL,0,w,H); ctx.clip();
+  const G=p.gait, X=t=>padL+(t+off-t0)/(t1-t0)*w;
+  if(G){   // behind the signals: stance (IMU IC -> TO), or the toe sensor's push-off
+    ctx.fillStyle=P.kind==="f"?C.push:C.stance;
+    for(const [a,b] of (P.kind==="f"?G.push:G.stance)){ const xa=X(a), xb=X(b); if(xb<padL||xa>W) continue; ctx.fillRect(xa,top,xb-xa,bot-top); }
+  }
   arrs.forEach((a,k)=>drawSeries(ctx,s,null,a,t0,t1,off,padL,w,y,colors[k%colors.length],1.25*r));
+  if(G){   // IMU IC and TO dashed; the toe sensor's TO solid (pressure plot)
+    const vl=(list,color,dash)=>{ ctx.strokeStyle=color; ctx.lineWidth=1.3*r; ctx.setLineDash(dash?[4*r,3*r]:[]);
+      for(const tt of list){ const x=X(tt); if(x<padL||x>W) continue; ctx.beginPath(); ctx.moveTo(x,top); ctx.lineTo(x,bot); ctx.stroke(); } ctx.setLineDash([]); };
+    vl(G.ic,C.ic,true); vl(G.to,C.to,true);
+    if(P.kind==="f"){ ctx.lineWidth=2*r; vl(G.push.map(e=>e[1]),C.to,false); }
+  }
   // marks
   ctx.strokeStyle=C.muted; ctx.setLineDash([2*r,3*r]);
   for(const m of p.marks){ const x=padL+(m+off-t0)/(t1-t0)*w; if(x<padL||x>W) continue; ctx.beginPath(); ctx.moveTo(x,top); ctx.lineTo(x,bot); ctx.stroke(); }
@@ -714,6 +993,7 @@ function paintPods(){
     d.innerHTML="<b>"+(side==="L"?"Left":"Right")+"</b>"+chip+"<br>"+body;
     host.appendChild(d);
   }
+  gaitTable();
   const live=Object.values(pods).some(p=>p.dev)||demo.on;
   ["rec","sync","mark","list","erase","stat","dur"].forEach(id=>$(id).disabled=!live);
   paintRec();
@@ -759,6 +1039,24 @@ function paintRec(){
   h+='</table><p class="what">'+listed.map(p=>WORD[p.side]+": "+(p.freeKB!==null?p.freeKB+" KB free":"")).join(" · ")+". Download: <b>python tools\\krec.py pull COMx n</b> (n = session).</p>";
   $("seslist").innerHTML=h;
 }
+
+/* ======================= gait table (opened files) ======================= */
+function gaitTable(){
+  const sides=["L","R"].filter(s=>pods[s].gait && pods[s].src==="file");
+  $("gaitCard").style.display=sides.length?"":"none"; $("glegend").style.display=sides.length?"":"none";
+  if(!sides.length) return;
+  const f=(v,d=0)=>v===null||v===undefined||v===""||v!==v?"–":(+v).toFixed(d), pm=v=>v===null?"–":(v>=0?"+":"")+v.toFixed(0);
+  let h='<table><tr><th>foot</th><th>bout</th><th>time (s)</th><th>strides</th><th>stride ms</th><th>stance %</th><th>cadence /min</th><th>toe-offs: sensor / IMU / found / missed / extra</th><th>TO IMU − sensor (ms)</th></tr>';
+  for(const side of sides){ const G=pods[side].gait;
+    for(const b of G.bouts){ if(b.type!=="gait"&&b.type!=="turning") continue;
+      const rs=G.rows.filter(r=>r.bout===b.id), sc=G.scores.find(x=>x.bout===b.id), med=k=>rs.length?GS.median(rs.map(r=>r[k])):null;
+      h+='<tr><td>'+WORD[side]+'</td><td>'+b.id+' '+b.type+'</td><td>'+f(b.t0,1)+'–'+f(b.t1,1)+'</td><td>'+rs.length+'</td><td>'+f(med("stride_ms"))+'</td><td>'+f(med("stance_pct"))+'</td><td>'+f(med("cadence_spm"))+'</td>'
+        +'<td>'+sc.fsr_to+' / '+sc.imu_to+' / '+sc.found+' / '+sc.missed+' / '+sc.extra+'</td><td>'+(sc.found?pm(sc.to_err_mean_ms)+" ± "+f(sc.to_err_sd_ms):"–")+'</td></tr>'; } }
+  $("gaitTbl").innerHTML=h+'</table>';
+}
+function csvText(rows,cols){ return cols.join(",")+"\n"+rows.map(r=>cols.map(c=>{ const v=r[c]; return v===null||v===undefined||v===""?"":typeof v==="number"?(Number.isInteger(v)?String(v):v.toFixed(4)):String(v); }).join(",")).join("\n")+"\n"; }
+function saveText(name,text){ const a=document.createElement("a"); a.href=URL.createObjectURL(new Blob([text],{type:"text/csv"})); a.download=name; document.body.appendChild(a); a.click(); setTimeout(()=>{ URL.revokeObjectURL(a.href); a.remove(); },1000); }
+const STRIDE_COLS=["side","bout","bout_type","ic_s","to_s","ic_sample","to_sample","stance_ms","swing_ms","stride_ms","stance_pct","cadence_spm","strike","impact_g","swing_gyro_peak_dps","turn_deg","fsr_to_s","to_err_ms"];
 
 /* ======================= CSV export =======================
    Everything loaded or received, in units: one row per sample and foot. */
@@ -809,6 +1107,8 @@ $("win").onchange=e=>{ setWindow(+e.target.value); if(+e.target.value===0) follo
 $("zin").onclick=()=>{ const [a,b]=viewRange(); setWindow(Math.max(0.2,(b-a)/2)); syncWin(); };
 $("zout").onclick=()=>{ const [a,b]=viewRange(); setWindow((b-a)*2); syncWin(); };
 $("csv").onclick=exportCsv;
+$("csvS").onclick=()=>{ const rows=[]; for(const s of ["L","R"]) if(pods[s].gait) rows.push(...pods[s].gait.rows); saveText("kine_strides.csv",csvText(rows,STRIDE_COLS)); };
+$("csvB").onclick=()=>{ const rows=[]; for(const s of ["L","R"]) if(pods[s].gait) rows.push(...pods[s].gait.bouts.map(b=>({side:s,id:b.id,type:b.type,t0:b.t0,t1:b.t1}))); saveText("kine_bouts.csv",csvText(rows,["side","id","type","t0","t1"])); };
 window.addEventListener("resize",()=>{ dirty=true; });
 setInterval(paintPods,1000);
 

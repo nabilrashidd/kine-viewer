@@ -41,9 +41,11 @@ input[type=file]{display:none}
 .vidwrap{background:#000;border-radius:8px;overflow:hidden;display:flex;justify-content:center}
 video{max-width:100%;max-height:40vh;display:block}
 select.pick{max-width:min(100%,320px)}
-.vidbox{position:relative;display:inline-block;line-height:0;max-width:100%}
+.vidbox{position:relative;display:inline-block;line-height:0;max-width:100%;transform-origin:0 0}
+.vidwrap.zoomed canvas#ovl{cursor:grab} .vidwrap.panning canvas#ovl{cursor:grabbing}
 canvas#ovl{position:absolute;left:0;top:0;width:100%;height:100%;cursor:crosshair}
 canvas.ang{height:90px} canvas.cyc{height:220px}
+canvas.scrub{height:70px;margin-top:6px;border-radius:6px;cursor:ew-resize;touch-action:none;user-select:none}
 td.c{text-align:center} tr.grp td{color:var(--muted);font-family:var(--f-body);font-size:12px;text-align:left;padding-top:10px}
 .card h3{font-family:var(--f-display);font-size:14px;margin:16px 0 6px;color:var(--text)}
 .kpis{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;margin:4px 0 4px}
@@ -104,6 +106,7 @@ td{font-family:var(--f-mono)} th:first-child,td:first-child,th:nth-child(2),td:n
     <span class="what" style="margin:0">Each video remembers its recording, offset and fps; pick a recording while a video is shown to pair them.</span>
   </div>
   <div class="vidwrap"><div class="vidbox"><video id="vid" playsinline muted></video><canvas id="ovl"></canvas></div></div>
+  <canvas id="scrub" class="scrub" aria-label="Video timeline: drag to scrub, wheel to zoom, double-click to show all"></canvas>
   <div class="row" style="margin-top:8px">
     <label class="l" for="win">Window</label>
     <select id="win"><option value="1">1 s</option><option value="2" selected>2 s</option><option value="4">4 s</option><option value="10">10 s</option><option value="30">30 s</option></select>
@@ -131,11 +134,13 @@ td{font-family:var(--f-mono)} th:first-child,td:first-child,th:nth-child(2),td:n
     <button class="btn" id="f1">+1</button><button class="btn" id="f10">+10</button>
     <select id="speed"><option value="0.125">⅛×</option><option value="0.25" selected>¼×</option><option value="0.5">½×</option><option value="1">1×</option></select>
     <label class="l" for="fps">fps</label><input type="number" id="fps" step="0.01" value="239.69">
+    <span class="l">Zoom</span><button class="btn" id="zOut">−</button><span class="tc" id="zLev">100%</span><button class="btn" id="zIn">+</button><button class="btn" id="zFit">Fit</button>
     <span class="tc" id="tc"></span>
   </div>
   <div class="row">
-    <button class="btn" id="autoLed">Find LED flash automatically</button>
-    <button class="btn" id="led">This frame: first LED flash</button>
+    <button class="btn" id="autoLed">Find LED flashes automatically</button>
+    <button class="btn" id="goLedA">Go to start flash</button><button class="btn" id="led">This frame: start LED flash</button>
+    <button class="btn" id="goLedB">Go to end flash</button><button class="btn" id="ledEnd">This frame: end LED flash</button>
     <label class="l" for="offV">video − pods (s)</label><input type="number" id="offV" step="0.001" value="0">
     <span class="tc" id="syncMsg"></span>
   </div>
@@ -145,7 +150,9 @@ td{font-family:var(--f-mono)} th:first-child,td:first-child,th:nth-child(2),td:n
     <button class="btn R" id="lRIC">Right IC <span class="kbd">o</span></button><button class="btn R" id="lRTO">Right TO <span class="kbd">p</span></button>
     <button class="btn" id="undo">Undo</button>
   </div>
-  <p class="what">Keys: <span class="kbd">←</span> <span class="kbd">→</span> one frame, <span class="kbd">Shift</span>+arrows 10, <span class="kbd">space</span> play / pause. The LED ring is on the right pod: step to the first frame where it lights at the start, then press the LED button. Labels are compared with the nearest IMU and pressure event.
+  <p class="what">Keys: <span class="kbd">←</span> <span class="kbd">→</span> one frame, <span class="kbd">Shift</span>+arrows 10, <span class="kbd">space</span> play / pause, <span class="kbd">J</span> <span class="kbd">K</span> <span class="kbd">L</span> shuttle (back / stop / forward, press again for ¼ → ½ → 1 → 2×), <span class="kbd">Home</span> <span class="kbd">End</span> first / last frame, <span class="kbd">+</span> <span class="kbd">−</span> <span class="kbd">0</span> zoom the picture in / out / fit (or the mouse wheel on the picture; drag to move around when zoomed in).
+    Timeline under the video: drag to scrub, mouse wheel to zoom in around the pointer (Shift+wheel pans), double-click to show the whole video; the yellow marks are where the pods' LED flashes should be, click one to jump there.
+    The LED ring is on the right pod: step to the first frame where it lights at the start and press <b>start LED flash</b>; if the LED was flashed again at the end of the recording, do the same there with <b>end LED flash</b>. Either one alone is enough to line the video up (use the end flash when the video started after the recording); with both, the page also corrects the clock difference between the camera and the pods (shown in ppm). Labels are compared with the nearest IMU and pressure event.
     Tap a plot to move the video there. Pressure: the toe sensor sees the push-off and its fall at toe-off, not the heel strike, so IC comes from the IMU only.
     Points: pick a kind, press <b>Add point</b> and click it on the video, then <b>Track</b>; with a point selected, a click on the video moves it at this frame (corrects a drifting track). A heel and a toe on the same foot give the video foot angle (camera side-on).</p>
 </div>
@@ -636,7 +643,10 @@ const WORD={L:"left", R:"right"};
 const recs=new Map();
 let feet={key:null, L:null, R:null, offR:0};
 const videos=[]; let curVid=-1;
-let offV=0, winS=2, podT=0;              // podT: the cursor, in "time since the left recording's start"
+let offV=0, vRate=1, winS=2, podT=0;     // podT: the cursor, in "time since the left recording's start"
+/* video time <-> the shared axis: video = offV + axis·vRate. vRate is 1 until the LED flash is set
+   at both the start and the end; then it absorbs the camera / pod clock difference. */
+const v2a=vt=>(vt-offV)/vRate, a2v=x=>offV+x*vRate;
 const labels=[];                         // {rec, video (name), side, kind, axis, vt}
 function note(s,k){ $("note").textContent=s; $("note").className="note"+(k?" "+k:""); }
 function startOf(R){ const e=R.events.find(e=>e.code===40); return e?e.t:0; }
@@ -690,7 +700,7 @@ function selectVid(i){
   vid.src=v.url; vid.defaultPlaybackRate=vid.playbackRate=+$("speed").value;
   vid.addEventListener("loadedmetadata",()=>{ v.vw=vid.videoWidth; v.vh=vid.videoHeight; if(curVid===i){ vid.currentTime=v.t; maybeAutoSync(); } },{once:true});
   $("syncMsg").textContent=v.sync||"";
-  offV=v.offV; $("offV").value=offV; $("fps").value=v.fps;
+  offV=v.offV; vRate=v.rate||1; $("offV").value=offV; $("fps").value=v.fps; SC.v0=SC.v1=0; shuttleSet(0); vzReset();
   if(v.rec!==null && recs.has(v.rec)) selectRec(v.rec);
   else { v.rec=feet.key; lists(); report(); }
   trkList(); redraw();
@@ -707,34 +717,184 @@ const vid=$("vid");
 const fps=()=>+$("fps").value||240;
 // frame f shows from f/fps to (f+1)/fps; seeking to the middle of a frame lands on it in every browser
 const frameOf=t=>Math.floor(t*fps()+1e-4), frameT=f=>(f+0.5)/fps();
-function stepFrames(k){ if(TRK.busy) return; if(!vid.src) { podT+=k/fps(); redraw(); return; } vid.pause();
+function stepFrames(k){ if(TRK.busy) return; if(!vid.src) { podT+=k/fps(); redraw(); return; } shuttleSet(0);
   const last=vid.duration?frameOf(vid.duration)-1:Infinity; vid.currentTime=frameT(Math.max(0,Math.min(last,frameOf(vid.currentTime)+k))); }
-vid.addEventListener("timeupdate",()=>{ podT=vid.currentTime-offV; redraw(); });
-vid.addEventListener("seeked",()=>{ podT=vid.currentTime-offV; redraw(); });
-function rafLoop(){ if(!vid.paused){ podT=vid.currentTime-offV; redraw(); } requestAnimationFrame(rafLoop); }
+vid.addEventListener("timeupdate",()=>{ podT=v2a(vid.currentTime); redraw(); });
+vid.addEventListener("seeked",()=>{ podT=v2a(vid.currentTime); redraw(); });
+function rafLoop(){ if(!vid.paused||shuttle<0){ podT=v2a(vid.currentTime); redraw(); } requestAnimationFrame(rafLoop); }
 requestAnimationFrame(rafLoop);
+
+/* ---- shuttle (J / K / L, as in video editors) ----
+   shuttle = 0 stopped, +n forward at SPEEDS[n-1], -n backward. Browsers cannot play a video
+   backwards, so reverse is a chain of seeks paced by the clock (it stays real-time, at the frame
+   rate the decoder can seek). */
+const SPEEDS=[0.25,0.5,1,2]; let shuttle=0, revLast=0;
+function shuttleSet(s){
+  shuttle=Math.max(-SPEEDS.length,Math.min(SPEEDS.length,s));
+  if(shuttle>0){ vid.playbackRate=SPEEDS[shuttle-1]; vid.play(); $("play").textContent="Pause"; }
+  else { vid.pause(); $("play").textContent="Play"; if(shuttle<0){ revLast=performance.now(); requestAnimationFrame(revLoop); } }
+  redraw();
+}
+function revLoop(){
+  if(shuttle>=0||!vid.src) return;
+  if(!vid.seeking){ const now=performance.now(), nt=vid.currentTime-(now-revLast)/1000*SPEEDS[-shuttle-1]; revLast=now;
+    if(nt<=0){ vid.currentTime=0; shuttleSet(0); return; } vid.currentTime=nt; }
+  requestAnimationFrame(revLoop);
+}
+function shuttleKey(dir){ if(!vid.src||TRK.busy) return;
+  if(dir===0) return shuttleSet(0);
+  shuttleSet(Math.sign(shuttle)===dir?shuttle+dir:dir); }
+
+/* ---- timeline under the video (scrub / zoom / LED marks) ----
+   SC.v0..SC.v1: the visible part of the video in seconds (0..0 = the whole video). */
+const SC={v0:0, v1:0, drag:false};
+const scrubCv=$("scrub");
+function scView(){ const D=vid.duration||0; if(!(SC.v1>SC.v0)||SC.v1>D+1e-6||SC.v0<0){ SC.v0=0; SC.v1=D; } return [SC.v0,SC.v1]; }
+function niceStep(span,n){ const raw=span/n, p=10**Math.floor(Math.log10(raw)); for(const m of [1,2,5,10]) if(m*p>=raw) return m*p; return 10*p; }
+function fmtVT(t,step){ const m=Math.floor(t/60), s=t-60*m, d=step<0.01?3:step<0.1?2:step<1?1:0; return m+":"+(s<10?"0":"")+s.toFixed(d); }
+// where the pods' LED flashes are on this video, with the present sync
+function ledMarks(){ const L=ledEvents(feet); if(!L) return [];
+  const v=curVid>=0?videos[curVid]:null, A=(v&&v.anch)||{}, out=[{which:"a", name:"LED start", x:L.xa, set:!!A.a}];
+  if(L.xb!==null) out.push({which:"b", name:"LED end", x:L.xb, set:!!A.b});
+  return out.map(m=>Object.assign(m,{vt:a2v(m.x)})); }
+function drawScrub(){
+  const [W,H,r]=sizeCv(scrubCv), ctx=scrubCv.getContext("2d"); ctx.clearRect(0,0,W,H);
+  ctx.fillStyle=col("--raised")||"#232B36"; ctx.fillRect(0,0,W,H);
+  ctx.font=(10*r)+"px ui-monospace,monospace"; ctx.textBaseline="top";
+  if(!vid.src||!vid.duration){ ctx.fillStyle=C.dim; ctx.fillText("timeline: open a video",8*r,8*r); return; }
+  const [v0,v1]=scView(), D=vid.duration, X=t=>(t-v0)/(v1-v0)*W, rulerH=16*r, bandY=rulerH+4*r, bandH=12*r;
+  // ruler
+  const st=niceStep(v1-v0,Math.max(2,W/(90*r))); ctx.strokeStyle=C.grid; ctx.fillStyle=C.dim; ctx.lineWidth=r;
+  for(let t=Math.ceil(v0/st)*st; t<=v1; t+=st){ const x=X(t); ctx.beginPath(); ctx.moveTo(x,0); ctx.lineTo(x,rulerH); ctx.stroke(); ctx.fillText(fmtVT(t,st),x+3*r,2*r); }
+  const fst=1/fps(); if((v1-v0)/fst<W/(4*r)){ ctx.strokeStyle=C.line; for(let f=Math.ceil(v0/fst); f*fst<=v1; f++){ const x=X(f*fst); ctx.beginPath(); ctx.moveTo(x,rulerH-4*r); ctx.lineTo(x,rulerH); ctx.stroke(); } }
+  // gait bouts of the recording on this video (left foot, else right)
+  const side=feet.L?"L":feet.R?"R":null;
+  if(side){ for(const b of feet[side].A.bouts){ const a=X(a2v(toAxis(side,b.t0))), c=X(a2v(toAxis(side,b.t1))); if(c<0||a>W) continue;
+      ctx.fillStyle=b.type==="gait"?"rgba(60,170,110,.55)":b.type==="still"?"rgba(140,150,160,.35)":"rgba(200,160,80,.35)"; ctx.fillRect(a,bandY,Math.max(r,c-a),bandH); }
+    ctx.fillStyle=C.dim; ctx.fillText("bouts",4*r,bandY+bandH+2*r); }
+  // your labels
+  ctx.strokeStyle=C.text; for(const L of labels){ if(L.vt===null||(curVid>=0&&L.video!==videos[curVid].name)) continue; const x=X(L.vt); ctx.beginPath(); ctx.moveTo(x,bandY); ctx.lineTo(x,bandY+bandH); ctx.stroke(); }
+  // LED marks: hollow = expected from the sync so far, filled = set (by hand or found)
+  const my=H-14*r;
+  for(const m of ledMarks()){ const x=X(m.vt); if(x<-20*r||x>W+20*r) continue;
+    ctx.strokeStyle=ctx.fillStyle="#FFD24A"; ctx.lineWidth=1.5*r; ctx.setLineDash(m.set?[]:[3*r,3*r]); ctx.beginPath(); ctx.moveTo(x,rulerH); ctx.lineTo(x,H); ctx.stroke(); ctx.setLineDash([]);
+    ctx.beginPath(); ctx.moveTo(x,my-6*r); ctx.lineTo(x+6*r,my); ctx.lineTo(x,my+6*r); ctx.lineTo(x-6*r,my); ctx.closePath(); m.set?ctx.fill():ctx.stroke();
+    const nw=ctx.measureText(m.name).width; ctx.fillText(m.name,x+9*r+nw<W?x+9*r:x-9*r-nw,my-5*r); }
+  // playhead
+  const ph=X(vid.currentTime); ctx.strokeStyle=ctx.fillStyle="#FF4D4D"; ctx.lineWidth=2*r; ctx.beginPath(); ctx.moveTo(ph,0); ctx.lineTo(ph,H); ctx.stroke();
+  const lab="frame "+frameOf(vid.currentTime)+(shuttle?"  "+(shuttle<0?"◀◀ ":"▶▶ ")+SPEEDS[Math.abs(shuttle)-1]+"×":"");
+  const tw=ctx.measureText(lab).width+8*r, lx=Math.max(0,Math.min(W-tw,ph+4*r));
+  ctx.fillStyle="rgba(0,0,0,.75)"; ctx.fillRect(lx,1*r,tw,13*r); ctx.fillStyle="#fff"; ctx.fillText(lab,lx+4*r,2.5*r);
+  // overview when zoomed in
+  if(v1-v0<D-1e-6){ ctx.fillStyle="rgba(255,255,255,.12)"; ctx.fillRect(0,H-3*r,W,3*r); ctx.fillStyle="rgba(255,255,255,.55)"; ctx.fillRect(v0/D*W,H-3*r,Math.max(2*r,(v1-v0)/D*W),3*r); }
+}
+function scTime(e){ const b=scrubCv.getBoundingClientRect(), [v0,v1]=scView(); return {t:v0+(e.clientX-b.left)/b.width*(v1-v0), px:e.clientX-b.left, w:b.width}; }
+function scSeek(t){ if(!vid.duration) return; const last=frameOf(vid.duration)-1; SC.want=frameT(Math.max(0,Math.min(last,frameOf(Math.max(0,t)))));
+  if(!vid.seeking){ vid.currentTime=SC.want; SC.want=null; } }
+vid.addEventListener("seeked",()=>{ if(SC.want!=null){ const w=SC.want; SC.want=null; vid.currentTime=w; } });
+scrubCv.addEventListener("pointerdown",e=>{ if(!vid.src||TRK.busy) return; shuttleSet(0);
+  const p=scTime(e), [v0,v1]=scView();
+  const hit=ledMarks().find(m=>Math.abs((m.vt-v0)/(v1-v0)*p.w-p.px)<8);
+  if(hit){ scSeek(hit.vt); return; }
+  SC.drag=true; scrubCv.setPointerCapture(e.pointerId); scSeek(p.t); });
+scrubCv.addEventListener("pointermove",e=>{ if(SC.drag) scSeek(scTime(e).t); });
+scrubCv.addEventListener("pointerup",()=>{ SC.drag=false; });
+scrubCv.addEventListener("pointercancel",()=>{ SC.drag=false; });
+scrubCv.addEventListener("dblclick",()=>{ SC.v0=SC.v1=0; redraw(); });
+scrubCv.addEventListener("wheel",e=>{ if(!vid.duration) return; e.preventDefault();
+  const [v0,v1]=scView(), D=vid.duration, span=v1-v0, p=scTime(e), d=e.deltaY||e.deltaX;
+  if(e.shiftKey||Math.abs(e.deltaX)>Math.abs(e.deltaY)){ const sh=Math.max(-v0,Math.min(D-v1,d/500*span)); SC.v0=v0+sh; SC.v1=v1+sh; }
+  else { const k=Math.exp(d/300), ns=Math.max(10/fps(),Math.min(D,span*k)), a=(p.t-v0)/span; SC.v0=Math.max(0,p.t-a*ns); SC.v1=Math.min(D,SC.v0+ns); SC.v0=Math.max(0,SC.v1-ns); }
+  redraw(); },{passive:false});
+// keep the playhead in view while playing or stepping
+function scFollow(){ if(SC.drag||!vid.duration) return; const [v0,v1]=scView(), t=vid.currentTime, span=v1-v0;
+  if(span<vid.duration-1e-6&&(t<v0||t>v1)){ SC.v0=Math.max(0,Math.min(vid.duration-span,t-0.1*span)); SC.v1=SC.v0+span; } }
+/* ---- zoom on the picture ----
+   The video and its overlay canvas sit in .vidbox; zoom is a CSS transform on that box
+   (translate + scale, origin top-left) clipped by .vidwrap, so the frames, the tracking and the
+   point clicks are untouched (clicks are read against the transformed box). Wheel on the picture
+   zooms around the pointer, drag pans when zoomed in (a click without a drag still places points). */
+const VZ={z:1, tx:0, ty:0, drag:null, moved:false};
+const vbox=document.querySelector(".vidbox"), vwrap=document.querySelector(".vidwrap");
+function vzApply(){
+  const w=vbox.offsetWidth, h=vbox.offsetHeight;
+  VZ.z=Math.max(1,Math.min(16,VZ.z)); VZ.tx=Math.max(w*(1-VZ.z),Math.min(0,VZ.tx)); VZ.ty=Math.max(h*(1-VZ.z),Math.min(0,VZ.ty));
+  vbox.style.transform=VZ.z===1?"":"translate("+VZ.tx+"px,"+VZ.ty+"px) scale("+VZ.z+")";
+  vwrap.classList.toggle("zoomed",VZ.z>1); $("zLev").textContent=Math.round(VZ.z*100)+"%";
+}
+// zoom by factor k keeping the point (px,py) of the untransformed box where it is on screen
+function vzBy(k,px,py){ const w=vbox.offsetWidth, h=vbox.offsetHeight; if(px===undefined){ px=w/2; py=h/2; }
+  const nz=Math.max(1,Math.min(16,VZ.z*k)), sx=(px-VZ.tx)/VZ.z, sy=(py-VZ.ty)/VZ.z; VZ.tx=px-sx*nz; VZ.ty=py-sy*nz; VZ.z=nz; vzApply(); }
+function vzReset(){ VZ.z=1; VZ.tx=VZ.ty=0; vzApply(); }
+vwrap.addEventListener("wheel",e=>{ if(!vid.src) return; e.preventDefault();
+  const r=vwrap.getBoundingClientRect(), b=vbox.getBoundingClientRect();
+  // pointer in the untransformed box's coordinates: offset of the box's untransformed origin = b - translate
+  const ox=b.left-VZ.tx, oy=b.top-VZ.ty; vzBy(Math.exp(-(e.deltaY||0)/400),e.clientX-ox,e.clientY-oy); },{passive:false});
+$("ovl").addEventListener("pointerdown",e=>{ if(VZ.z<=1||e.button>1) return; VZ.drag={x:e.clientX, y:e.clientY, tx:VZ.tx, ty:VZ.ty}; VZ.moved=false; });
+window.addEventListener("pointermove",e=>{ if(!VZ.drag) return; const dx=e.clientX-VZ.drag.x, dy=e.clientY-VZ.drag.y;
+  if(!VZ.moved&&Math.hypot(dx,dy)<4) return; VZ.moved=true; vwrap.classList.add("panning"); VZ.tx=VZ.drag.tx+dx; VZ.ty=VZ.drag.ty+dy; vzApply(); });
+window.addEventListener("pointerup",()=>{ if(VZ.drag){ VZ.drag=null; vwrap.classList.remove("panning"); setTimeout(()=>{ VZ.moved=false; },0); } });
+$("zIn").onclick=()=>vzBy(1.5); $("zOut").onclick=()=>vzBy(1/1.5); $("zFit").onclick=vzReset;
+window.addEventListener("resize",vzApply);
 $("openV").onclick=()=>$("fileV").click();
 $("fileV").onchange=e=>{ const fs=[...e.target.files]; if(!fs.length) return;
-  for(const f of fs) videos.push({name:f.name, url:URL.createObjectURL(f), offV:0, fps:239.69, rec:feet.key, t:0, tracks:[]});
+  for(const f of fs) videos.push({name:f.name, url:URL.createObjectURL(f), offV:0, rate:1, anch:{}, fps:239.69, rec:feet.key, t:0, tracks:[]});
   selectVid(videos.length-fs.length);
   note((fs.length>1?fs.length+" videos":"Video: "+fs[0].name)+", paired with "+(feet.key===null?"no recording yet":"recording "+feet.key)+". Set the fps if it is not 239.69 (iPhone 240 fps slow motion).","ok"); e.target.value=""; };
 $("vidSel").onchange=e=>{ if(e.target.value!=="") selectVid(+e.target.value); };
 $("recSel").onchange=e=>{ if(e.target.value!==""){ selectRec(e.target.value); if(curVid>=0) note(videos[curVid].name+" is now paired with recording "+e.target.value+".","ok"); } };
 $("fps").oninput=e=>{ if(curVid>=0) videos[curVid].fps=+e.target.value||240; redraw(); };
-$("play").onclick=()=>{ if(!vid.src||TRK.busy) return; if(vid.paused){ vid.playbackRate=+$("speed").value; vid.play(); $("play").textContent="Pause"; } else { vid.pause(); $("play").textContent="Play"; } };
+$("play").onclick=()=>{ if(!vid.src||TRK.busy) return; if(shuttle){ shuttleSet(0); return; } if(vid.paused){ vid.playbackRate=+$("speed").value; vid.play(); $("play").textContent="Pause"; } else { vid.pause(); $("play").textContent="Play"; } };
 $("speed").onchange=()=>{ vid.playbackRate=+$("speed").value; };
 $("b10").onclick=()=>stepFrames(-10); $("b1").onclick=()=>stepFrames(-1); $("f1").onclick=()=>stepFrames(1); $("f10").onclick=()=>stepFrames(10);
-$("led").onclick=()=>{
-  const ref=feet.R||feet.L; if(!ref){ note("Open the recordings first.","warn"); return; }
-  const side=feet.R?"R":"L", e=ref.R.events.find(e=>e.code===20);
-  if(!e){ note("No LED flash in the "+WORD[side]+" recording.","warn"); return; }
-  offV=vid.currentTime-toAxis(side,e.t); $("offV").value=offV.toFixed(3); podT=vid.currentTime-offV;
-  if(curVid>=0){ videos[curVid].offV=offV; videos[curVid].sync="LED flash set by hand at frame "+frameOf(vid.currentTime); $("syncMsg").textContent=videos[curVid].sync; }
-  note("Video lined up: this frame = the "+WORD[side]+" pod's first LED flash ("+e.t.toFixed(3)+" s into its recording). video − pods = "+offV.toFixed(3)+" s.","ok"); redraw(); report();
-};
-$("offV").oninput=e=>{ offV=+e.target.value||0; if(curVid>=0){ videos[curVid].offV=offV; videos[curVid].sync="offset typed in"; $("syncMsg").textContent=videos[curVid].sync; } if(vid.src) podT=vid.currentTime-offV; redraw(); report(); };
+/* ---- video sync from the LED flashes (event 20) ----
+   The pods log an LED event each time the ring flashes. Flashes less than 2 s apart are one
+   flash (a burst); the first burst is the start flash, the last one (if > 5 s later) the end
+   flash. One flash fixes the offset; start + end also fix the rate (camera clock vs pod clock,
+   and any error in the video's own time base), video = offV + axis·vRate. */
+const RATE_MAX=0.005;                    // |vRate - 1| above 0.5 % is not a clock: wrong flash or wrong frame picked
+function ledEvents(rec){
+  for(const s of ["R","L"]){ const F=rec[s]; if(!F) continue;
+    const ev=F.R.events.filter(e=>e.code===20).sort((a,b)=>a.t-b.t); if(!ev.length) continue;
+    const starts=[ev[0]]; for(let i=1;i<ev.length;i++) if(ev[i].t-ev[i-1].t>2) starts.push(ev[i]);
+    const a=starts[0], b=starts.length>1&&starts[starts.length-1].t-a.t>5?starts[starts.length-1]:null;
+    return {side:s, first:a, last:b, xa:toAxis(s,a.t,rec), xb:b?toAxis(s,b.t,rec):null}; }
+  return null; }
+function syncText(v){ const A=v.anch||{}, p=[];
+  if(A.a) p.push("start flash at frame "+A.a.f+" ("+A.a.how+")"); if(A.b) p.push("end flash at frame "+A.b.f+" ("+A.b.how+")");
+  if(A.a&&A.b){ const ppm=(v.rate-1)*1e6, span=A.b.x-A.a.x;
+    p.push("clock "+(ppm>=0?"+":"")+ppm.toFixed(0)+" ppm = "+(ppm*span/1000).toFixed(0)+" ms over "+span.toFixed(0)+" s"+(Math.abs(v.rate-1)>RATE_MAX?" — too large, check both flashes and the fps":"")); }
+  return p.join(" · "); }
+// recompute the sync of the video on screen from its flash anchors
+function applySync(){
+  const v=videos[curVid]; if(!v) return; const A=v.anch||{};
+  if(A.a&&A.b){ vRate=(A.b.vt-A.a.vt)/(A.b.x-A.a.x); offV=A.a.vt-A.a.x*vRate; }
+  else if(A.a||A.b){ const p=A.a||A.b; vRate=1; offV=p.vt-p.x; }
+  v.offV=offV; v.rate=vRate; v.sync=syncText(v)||null; $("offV").value=offV.toFixed(3); $("syncMsg").textContent=v.sync||"";
+  if(vid.src) podT=v2a(vid.currentTime); redraw(); report(); labelTable();
+}
+function setFlash(which){
+  if(curVid<0||!vid.src){ note("Open a video first.","warn"); return; }
+  const L=ledEvents(feet); if(!L){ note("No LED flash in the recordings (open them first).","warn"); return; }
+  const x=which==="a"?L.xa:L.xb;
+  if(x===null){ note("This recording has one LED flash only (at the start). Flash the LED again before stopping a recording to sync the end too.","warn"); return; }
+  const v=videos[curVid], f=frameOf(vid.currentTime); v.anch=v.anch||{};
+  v.anch[which]={vt:frameT(f), x, f, how:"by hand"}; applySync();
+  const bad=Math.abs(vRate-1)>RATE_MAX;
+  note("Video lined up: frame "+f+" = the "+WORD[L.side]+" pod's "+(which==="a"?"start":"end")+" LED flash. video − pods = "+offV.toFixed(3)+" s"+(v.anch.a&&v.anch.b?", clock "+((vRate-1)*1e6).toFixed(0)+" ppm":"")+"."
+    +(bad?" The two flashes disagree by more than 0.5 %: one of them is probably on the wrong flash.":""), bad?"warn":"ok");
+}
+$("led").onclick=()=>setFlash("a"); $("ledEnd").onclick=()=>setFlash("b");
+function goFlash(which){ const m=ledMarks().find(m=>m.which===which);
+  if(!m){ note(which==="b"?"This recording has no end LED flash.":"No LED flash in the recordings.","warn"); return; }
+  if(!vid.src) return; shuttleSet(0);
+  // before any sync the mark is only where the flash would be with no offset: say so
+  if(!(videos[curVid].anch||{})[which]&&!videos[curVid].sync) note("Not lined up yet: this is where the flash would be if the video had started with the recording. If the video started later, the flash is earlier than this mark: scrub back to it.","warn");
+  const [v0,v1]=scView(), span=Math.min(v1-v0,4); SC.v0=Math.max(0,m.vt-span/2); SC.v1=Math.min(vid.duration,SC.v0+span); scSeek(m.vt); }
+$("goLedA").onclick=()=>goFlash("a"); $("goLedB").onclick=()=>goFlash("b");
+$("offV").oninput=e=>{ offV=+e.target.value||0; if(curVid>=0){ const v=videos[curVid]; v.offV=offV; v.anch={}; v.sync="offset typed in"+(vRate!==1?" (clock "+((vRate-1)*1e6).toFixed(0)+" ppm kept)":""); $("syncMsg").textContent=v.sync; } if(vid.src) podT=v2a(vid.currentTime); redraw(); report(); };
 
-/* ---- automatic video sync: the right pod's first LED flash (event 20) in the video ----
+/* ---- automatic video sync: the LED flashes (event 20) in the video, start and end ----
    Coarse pass: one sample per ~1/30 s of video over the first 45 s, scoring each against the one
    before by (pixels that brighten by > 45 levels) - (pixels that darken by as much); a flash is
    a local brightening, motion brightens and darkens about equally, a whole-frame change (exposure,
@@ -744,39 +904,103 @@ $("offV").oninput=e=>{ offV=+e.target.value||0; if(curVid>=0){ videos[curVid].of
 function ledScore(a,b){ let up=0, dn=0; for(let i=0;i<a.length;i++){ const d=b[i]-a[i]; if(d>45) up++; else if(d<-45) dn++; } return up>0.05*a.length?0:Math.max(0,up-dn); }
 // the threshold over the scores so far (none before 8): median + 8 MAD, at least 6 pixels
 function ledThreshold(sc){ if(sc.length<8) return Infinity; const med=median(sc), mad=median(sc.map(x=>Math.abs(x-med))); return Math.max(6,med+8*(mad+0.75)); }
-function ledEvent(rec){ for(const s of ["R","L"]){ const F=rec[s]; const e=F&&F.R.events.find(e=>e.code===20); if(e) return {side:s, e}; } return null; }
 function maybeAutoSync(){
   if(curVid<0||TRK.busy) return; const v=videos[curVid];
-  if(v.autoTried||v.sync||v.rec!==feet.key||!vid.videoWidth||!ledEvent(feet)) return;
+  if(v.autoTried||v.sync||v.rec!==feet.key||!vid.videoWidth||!ledEvents(feet)) return;
   setTimeout(autoLed,0);
 }
+/* the first LED flash between frames f0 and f1: coarse pass at ~30 samples/s, then frame by frame
+   between the two samples around the hit. A hit counts as a flash only if the pixels that lit up
+   go dark again within 3 s (an LED flash does; a lamp switched on or an object that moved in
+   stays lit); unconfirmed hits are skipped, and the first of them is returned only if no
+   confirmed flash follows. Returns {f, ratio (score / threshold), ok (went dark again)} or null. */
+const FLASH_OFF_S=3;
+const howOf=r=>r.ok?"found, "+(r.ratio>=2?"clear":"weak, check it"):"found, did not go dark again, check it";
+async function scanFlash(f0,f1,grab,what){
+  const F=fps(), stepF=Math.max(1,Math.round(F/30)), last=vid.duration?frameOf(vid.duration)-1:f1, msg=s=>{ $("syncMsg").textContent=s; };
+  let prev=null, prevF=f0, sc=[], firstBad=null;
+  for(let f=f0; f<=f1 && !TRK.stop; f+=stepF){
+    await seekFrame(f); const g=grab();
+    if(prev){ const s=ledScore(prev,g), thr=ledThreshold(sc);
+      if(s>=thr){
+        // first frame of the flash
+        await seekFrame(prevF); let p=grab(), best=-1, bf=f, before=p, at=g;
+        for(let k=prevF+1;k<=f;k++){ await seekFrame(k); const gk=grab(), sk=ledScore(p,gk); if(sk>best){ best=sk; bf=k; before=p; at=gk; } p=gk; }
+        // does it go dark again? the pixels that lit up, back within 20 levels of before
+        // ... and nothing new lit up next to them (an object that moved on leaves dark pixels too, but is
+        // still bright a little further on): pixels brighter than before inside the lit area's box grown
+        // by its own size on each side must be under half the lit area
+        const pw=vid.videoWidth?Math.min(320,vid.videoWidth):320, mask=[]; let x0=1e9,x1=-1,y0=1e9,y1=-1;
+        for(let i=0;i<at.length;i++) if(at[i]-before[i]>45){ mask.push(i); const x=i%pw, y=(i/pw)|0; if(x<x0)x0=x; if(x>x1)x1=x; if(y<y0)y0=y; if(y>y1)y1=y; }
+        const ph=Math.round(at.length/pw), bw=x1-x0+1, bh=y1-y0+1, X0=Math.max(0,x0-bw), X1=Math.min(pw-1,x1+bw), Y0=Math.max(0,y0-bh), Y1=Math.min(ph-1,y1+bh);
+        let ok=false;
+        for(let k=bf+Math.max(1,Math.round(F/15)); k<=Math.min(last,bf+Math.round(FLASH_OFF_S*F)) && !TRK.stop && mask.length; k+=Math.max(1,Math.round(F/15))){
+          await seekFrame(k); const gk=grab(); let back=0; for(const i of mask) if(gk[i]-before[i]<20) back++;
+          if(back<0.6*mask.length) continue;
+          let lit=0; for(let y=Y0;y<=Y1;y++) for(let x=X0;x<=X1;x++){ const i=y*pw+x; if(gk[i]-before[i]>45) lit++; }
+          ok=lit<0.5*mask.length; break; }
+        const res={f:bf, ratio:s/thr, ok};
+        if(ok) return res;
+        if(!firstBad) firstBad=res;
+        await seekFrame(f); prev=grab(); prevF=f; continue;   // not a flash: go on after it, without it in the baseline
+      }
+      sc.push(s); }
+    prev=g; prevF=f; if(sc.length%20===0) msg("looking for the "+what+" LED flash… "+fmtVT(f/F,1));
+  }
+  return TRK.stop?null:firstBad;
+}
+/* Start flash: searched in the first 45 s. End flash: around where the start flash says it should
+   be (−4 s … +2 s, far more than any clock drift); if the start flash was not found, the end flash
+   is searched in the last 45 s instead. An end flash that would make |rate − 1| > 0.5 % is refused. */
 async function autoLed(){
   if(curVid<0||TRK.busy||!vid.videoWidth) return;
-  const v=videos[curVid], L=ledEvent(feet), msg=s=>{ $("syncMsg").textContent=s; };
+  const v=videos[curVid], L=ledEvents(feet), msg=s=>{ $("syncMsg").textContent=s; };
   if(!L){ msg("no LED flash event in this recording"); return; }
-  v.autoTried=true; vid.pause(); $("play").textContent="Play"; TRK.busy=true; TRK.stop=false; trkList();
+  v.autoTried=true; shuttleSet(0); TRK.busy=true; TRK.stop=false; trkList();
   const back=vid.currentTime, pw=Math.min(320,vid.videoWidth), ph=Math.max(1,Math.round(vid.videoHeight*pw/vid.videoWidth));
   const cnv=document.createElement("canvas"); cnv.width=pw; cnv.height=ph; const cx=cnv.getContext("2d",{willReadFrequently:true});
   const grab=()=>{ cx.drawImage(vid,0,0,pw,ph); const d=cx.getImageData(0,0,pw,ph).data, g=new Uint8Array(pw*ph); for(let i=0,j=0;i<g.length;i++,j+=4) g[i]=(d[j]*77+d[j+1]*150+d[j+2]*29)>>8; return g; };
-  const score=ledScore, F=fps(), last=frameOf(vid.duration)-1, endF=Math.min(last,Math.round(45*F)), stepF=Math.max(1,Math.round(F/30));
-  let prev=null, prevF=0, sc=[], hit=null;
-  for(let f=Math.round(0.2*F); f<=endF && !TRK.stop; f+=stepF){
-    await seekFrame(f); const g=grab();
-    if(prev){ const s=score(prev,g);
-      const thr=ledThreshold(sc); if(s>=thr){ hit={f, pf:prevF, s, thr}; break; }
-      sc.push(s); }
-    prev=g; prevF=f; if(sc.length%20===0) msg("looking for the LED flash… "+(f/F).toFixed(1)+" s");
+  const F=fps(), last=frameOf(vid.duration)-1, prevAnch=v.anch||{};
+  v.anch={};
+  const ra=await scanFlash(Math.round(0.2*F),Math.min(last,Math.round(45*F)),grab,"start");
+  if(ra) v.anch.a={vt:frameT(ra.f), x:L.xa, f:ra.f, how:howOf(ra), ratio:ra.ok?ra.ratio:0, ok:ra.ok};
+  let why="", dropped=null;
+  const minLen=8*Math.max(1,Math.round(F/30)), refused=[];
+  // the end flash between f0 and f1; with fit=true a candidate that does not fit the start flash
+  // (something else lit up) is refused and the search goes on after it
+  const findEnd=async(f0,f1,fit)=>{
+    for(let s=f0; s<f1-minLen && !TRK.stop; ){
+      const rb=await scanFlash(s,f1,grab,"end"); if(!rb) return null;
+      const cand={vt:frameT(rb.f), x:L.xb, f:rb.f, how:howOf(rb), ratio:rb.ok?rb.ratio:0, ok:rb.ok};
+      if(fit&&v.anch.a&&Math.abs((cand.vt-v.anch.a.vt)/(cand.x-v.anch.a.x)-1)>RATE_MAX){ refused.push(rb.f); s=cand.f+Math.max(1,Math.round(F/30)); }
+      else return cand; }
+    return null; };
+  if(L.xb!==null && !TRK.stop){
+    // 1) where the start flash says it is (−4 s … +2 s)
+    if(v.anch.a){ const exp=v.anch.a.vt+(L.xb-L.xa), f0=Math.max(0,Math.round((exp-4)*F)), f1=Math.min(last,Math.round((exp+2)*F));
+      if(f1-f0>minLen) v.anch.b=await findEnd(f0,f1,true); }
+    /* 2) not there, or no start flash: the video often starts after the recording (the start flash
+       is not in it, and what was "found" at the start was something else) -> look for the end flash
+       on its own in the last 60 s. If it does not fit the start candidate, the end flash wins. */
+    if(!v.anch.b && !TRK.stop){
+      // every flash-like change in the window; one that fits the start flash if any, else the last one
+      const fits=c=>v.anch.a&&Math.abs((c.vt-v.anch.a.vt)/(c.x-v.anch.a.x)-1)<=RATE_MAX, all=[];
+      for(let s=Math.max(0,last-Math.round(60*F)); s<last-minLen && !TRK.stop; ){ const c=await findEnd(s,last,false); if(!c) break; all.push(c); s=c.f+Math.max(1,Math.round(F/30)); }
+      const cand=all.find(fits)||all.filter(c=>c.ok).pop()||all[all.length-1];
+      if(cand){ if(v.anch.a&&!fits(cand)){ dropped=v.anch.a.f; delete v.anch.a; } v.anch.b=cand; } }
+    if(!v.anch.b) why=TRK.stop?"stopped":"not found"+(refused.length?" (flashes at frame "+refused.join(", ")+" did not fit the start flash)":"");
   }
-  let res=null;
-  if(hit && !TRK.stop){ await seekFrame(hit.pf); let p=grab(), best=-1, bf=hit.f;
-    for(let f=hit.pf+1;f<=hit.f;f++){ await seekFrame(f); const g=grab(), s=score(p,g); if(s>best){ best=s; bf=f; } p=g; }
-    res={f:bf, ratio:hit.s/hit.thr}; }
   TRK.busy=false; trkList();
-  if(res){ offV=frameT(res.f)-toAxis(L.side,L.e.t); v.offV=offV; $("offV").value=offV.toFixed(3);
-    v.sync="LED flash found automatically at frame "+res.f+" ("+(res.ratio>=2?"clear":"weak, check it")+")"; await seekFrame(res.f); podT=vid.currentTime-offV;
-    note("Video lined up automatically: frame "+res.f+" = the "+WORD[L.side]+" pod's first LED flash. video − pods = "+offV.toFixed(3)+" s. If it is wrong, step to the flash and press the LED button.",res.ratio>=2?"ok":"warn"); }
-  else { vid.currentTime=back; v.sync=null; note(TRK.stop?"LED search stopped.":"No LED flash found in the first 45 s of the video: step to it and press the LED button, or type the offset.","warn"); }
-  msg(v.sync||(TRK.stop?"LED search stopped":"LED flash not found")); TRK.stop=false; report(); redraw();
+  if(!v.anch.a&&!v.anch.b){ v.anch=prevAnch; if(prevAnch.a||prevAnch.b) applySync(); vid.currentTime=back; v.sync=syncText(v)||null;
+    note(TRK.stop?"LED search stopped.":"No LED flash found automatically: use the timeline (yellow marks) to find it, then press start / end LED flash, or type the offset.","warn"); }
+  else { applySync(); const first=v.anch.a||v.anch.b; await seekFrame(first.f); podT=v2a(vid.currentTime);
+    const weak=Object.values(v.anch).some(a=>a.ratio<2);
+    note("Video lined up automatically: "+syncText(v)+". video − pods = "+offV.toFixed(3)+" s."
+      +(L.xb!==null&&!v.anch.b?" End flash: "+why+".":"")
+      +(dropped!==null?(dropped===v.anch.b.f?" The only flash in the video is the end flash: the video started after the recording, so it is lined up on the end flash only."
+        :" The flash-like change at frame "+dropped+" did not fit the end flash, so the video probably started after the recording: lined up on the end flash only."):"")+(L.xb===null?" (The recording has no end flash, so only the offset is set.)":"")
+      +" If a frame is wrong, go to it on the timeline and press the LED button.",weak||(L.xb!==null&&!v.anch.b)?"warn":"ok"); }
+  $("syncMsg").textContent=v.sync||(TRK.stop?"LED search stopped":"LED flash not found"); TRK.stop=false; report(); redraw();
 }
 $("autoLed").onclick=()=>{ if(curVid>=0){ videos[curVid].autoTried=false; autoLed(); } };
 $("offR").oninput=e=>{ feet.offR=+e.target.value||0; redraw(); labelTable(); report(); };
@@ -801,7 +1025,7 @@ $("trail").onchange=redraw;
 // set a track's point by hand at this frame (normalised video coordinates); tracking takes its template from here
 function placePoint(tr,f,nx,ny){ tr.pts.set(f,{x:nx,y:ny,s:1,man:true}); }
 $("ovl").addEventListener("click",e=>{
-  if(curVid<0||!vid.videoWidth||TRK.busy) return;
+  if(curVid<0||!vid.videoWidth||TRK.busy||VZ.moved) return;   // the end of a pan is not a click
   const r=e.currentTarget.getBoundingClientRect(), nx=(e.clientX-r.left)/r.width, ny=(e.clientY-r.top)/r.height, f=frameOf(vid.currentTime), T=tracks();
   if(addMode){ const kind=$("trkKind").value, [side,part]=kind.split(" "), same=T.filter(t=>t.kind===kind).length;
     const tr={name:(side==="-"?"marker":kind)+(same?" "+(same+1):""), kind, side:side==="-"?null:side, part:side==="-"?null:part, pts:new Map(), color:TCOL[kind]||"#F06FB0"};
@@ -831,7 +1055,7 @@ async function trackRun(dir){
     if(tr.pts.get(nf)?.man){ why="reached a hand-placed point at frame "+nf; break; }
     tr.pts.set(nf,q); n++; ssum+=m.s; prev=p; p=q; f=nf;
     if(m.s>0.85){ const np=patch(img,m.x,m.y,hw); for(let i=0;i<tpl.length;i++) tpl[i]=0.85*tpl[i]+0.15*np[i]; }
-    podT=vid.currentTime-offV; redraw();
+    podT=v2a(vid.currentTime); redraw();
     if(n%10===0){ trkMsg(tr.name+": "+n+" frames, mean match "+(ssum/n).toFixed(2)+", "+(n/((performance.now()-t0)/1000)).toFixed(0)+" frames/s"); trkList(); }
   }
   TRK.busy=false; trkList(); report(); redraw();
@@ -844,7 +1068,7 @@ function videoAngle(side){
   const T=tracks(), h=T.find(t=>t.side===side&&t.part==="heel"), o=T.find(t=>t.side===side&&t.part==="toe"); if(!h||!o) return [];
   const vw=vid.videoWidth||1, vh=vid.videoHeight||1, out=[];
   for(const [f,ph] of h.pts){ const po=o.pts.get(f); if(!po) continue; const dx=(po.x-ph.x)*vw, dy=(po.y-ph.y)*vh;
-    out.push({f, axis:frameT(f)-offV, deg:Math.atan2(-dy,Math.abs(dx))/DEG}); }
+    out.push({f, axis:v2a(frameT(f)), deg:Math.atan2(-dy,Math.abs(dx))/DEG}); }
   return out.sort((a,b)=>a.f-b.f);
 }
 /* video angle vs IMU pitch on the frames where both exist: offset (median difference, the marker
@@ -865,6 +1089,9 @@ document.addEventListener("keydown",e=>{
   if(e.target.tagName==="INPUT"||e.target.tagName==="SELECT") return;
   if(e.key==="ArrowRight"){ stepFrames(e.shiftKey?10:1); e.preventDefault(); }
   else if(e.key==="ArrowLeft"){ stepFrames(e.shiftKey?-10:-1); e.preventDefault(); }
+  else if(e.key==="j"||e.key==="J"){ shuttleKey(-1); e.preventDefault(); } else if(e.key==="k"||e.key==="K"){ shuttleKey(0); e.preventDefault(); } else if(e.key==="l"||e.key==="L"){ shuttleKey(1); e.preventDefault(); }
+  else if(e.key==="Home"&&vid.src){ shuttleSet(0); scSeek(0); e.preventDefault(); } else if(e.key==="End"&&vid.duration){ shuttleSet(0); scSeek(vid.duration); e.preventDefault(); }
+  else if((e.key==="+"||e.key==="=")&&vid.src) vzBy(1.5); else if(e.key==="-"&&vid.src) vzBy(1/1.5); else if(e.key==="0") vzReset();
   else if(e.key===" "){ $("play").click(); e.preventDefault(); }
   else if(e.key==="q") addLabel("L","IC"); else if(e.key==="w") addLabel("L","TO");
   else if(e.key==="o") addLabel("R","IC"); else if(e.key==="p") addLabel("R","TO");
@@ -908,7 +1135,7 @@ function layout(){
     const cs=c.querySelectorAll("canvas");
     panels.push({side, bouts:cs[0], imu:cs[1], fsr:cs[2], ang:cs[3], v1:c.querySelector(".v1"), v2:c.querySelector(".v2"), v3:c.querySelector(".v3")});
     for(const cv of cs) cv.addEventListener("click",e=>{ const r=cv.getBoundingClientRect(), x=(e.clientX-r.left)/r.width;
-      const t=podT-winS/2+x*winS; if(vid.src){ vid.pause(); vid.currentTime=Math.max(0,t+offV); } else { podT=t; redraw(); } });
+      const t=podT-winS/2+x*winS; if(vid.src){ shuttleSet(0); vid.currentTime=Math.max(0,a2v(t)); } else { podT=t; redraw(); } });
   }
   if(!panels.length) host.innerHTML='<div class="what">Open the left and right .krec files.</div>';
   redraw();
@@ -921,7 +1148,7 @@ function draw(){
   $("tc").innerHTML=vid.src?"video <b>"+vid.currentTime.toFixed(3)+" s</b> · frame "+frameOf(vid.currentTime):"no video";
   $("ptime").textContent="recordings: "+podT.toFixed(3)+" s after the start";
   for(const P of panels) drawFoot(P);
-  drawOverlay();
+  drawOverlay(); scFollow(); drawScrub();
 }
 function drawFoot(P){
   const F=feet[P.side], R=F.R, A=F.A, t=R.t, x0=podT-winS/2, x1=podT+winS/2;
@@ -1157,7 +1384,7 @@ function qualityChecks(rec,ST,sides,out){
     if(few.length) qc.push(["warn",act[0].toUpperCase()+act.slice(1)+": "+few.map(s=>n[s]+" "+WORD[s]).join(", ")+" strides in gait bouts; below 10 the statistics are rough."]); }
   if(!Object.keys(out.activities).length) qc.push(["bad","No gait bouts (at least 4 regular strides) were found: no metrics."]);
   const v=curVid>=0?videos[curVid]:null;
-  if(v&&v.rec===rec.key) qc.push(v.sync?["ok","Video "+v.name+" lined up: "+v.sync+"."]:["warn","Video "+v.name+" is not lined up with the pods yet (no LED flash found)."]);
+  if(v&&v.rec===rec.key) qc.push(v.sync?[Math.abs((v.rate||1)-1)>RATE_MAX?"warn":"ok","Video "+v.name+" lined up: "+v.sync+"."]:["warn","Video "+v.name+" is not lined up with the pods yet (no LED flash found)."]);
   return qc;
 }
 
@@ -1302,7 +1529,7 @@ $("csvM").onclick=()=>{ if(!REP){ note("No strides yet.","warn"); return; }
   if(!rows.length){ note("No strides yet.","warn"); return; } download("kine_stride_metrics.csv",csv(rows,MCOLS)); };
 $("csvT").onclick=()=>{ const rows=[];
   videos.forEach(v=>v.tracks.forEach(tr=>{ for(const [f,p] of [...tr.pts].sort((a,b)=>a[0]-b[0])){ const vt=(f+0.5)/v.fps;
-    rows.push({video:v.name, recording:v.rec, track:tr.name, frame:f, video_s:vt, axis_s:vt-v.offV, x_px:v.vw?p.x*v.vw:null, y_px:v.vh?p.y*v.vh:null, x_norm:p.x, y_norm:p.y, ncc:p.man?"":p.s, placed:p.man?"hand":"tracked"}); } }));
+    rows.push({video:v.name, recording:v.rec, track:tr.name, frame:f, video_s:vt, axis_s:(vt-v.offV)/(v.rate||1), x_px:v.vw?p.x*v.vw:null, y_px:v.vh?p.y*v.vh:null, x_norm:p.x, y_norm:p.y, ncc:p.man?"":p.s, placed:p.man?"hand":"tracked"}); } }));
   if(!rows.length){ note("No tracked points yet.","warn"); return; } download("kine_tracks.csv",csv(rows,["video","recording","track","frame","video_s","axis_s","x_norm","y_norm","x_px","y_px","ncc","placed"])); };
 window.addEventListener("resize",()=>drawReportCharts());
 lists(); layout(); trkList(); report();

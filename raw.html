@@ -129,7 +129,7 @@ input[type=file]{display:none}
     <button class="btn" id="stat">Status</button>
   </div>
   <div id="seslist"></div>
-  <p class="what"><b>Record on the pods</b> writes every sample at the full rate (~405 / 430 Hz) to each pod's own 2 MB memory: about 5½ minutes per pod, no phone needed. The plots here get every 4th sample, best effort. Start both, then <b>stomp three times</b>, so the two files can be lined up; stomp again before you stop. <b>Sync flash</b> flashes the right pod's LED ring for the video (the left pod has none). Download over USB: <b>python tools\krec.py pull COMx n</b>.</p>
+  <p class="what"><b>Record on the pods</b> writes every sample at the full rate (~405 / 430 Hz) to each pod's own 2 MB memory: about 5½ minutes per pod, no phone needed. The plots here get every 4th sample, best effort. Start both, then <b>stomp three times</b>, so the two files can be lined up; stomp again before you stop. <b>Sync flash</b> flashes the right pod's LED ring for the video (the left pod has none). <b>Recordings on the pods</b> lists them; <b>Download</b> brings one to this phone piece by piece, each piece confirmed and the whole file checked (CRC) before it counts. Or over USB: <b>python tools\krec.py pull COMx n</b>.</p>
 </div>
 
 <div class="card">
@@ -179,6 +179,25 @@ const GP={fsr_on:0.75, fsr_off:0.50, fsr_level_pct:99.0, fsr_min_on_s:0.030, fsr
   gait_min_strides:4, gait_max_stride_s:2.5, gait_tol:0.30, turn_deg:45.0,
   still_block_s:1.0, still_gyro_range:4.0, still_gyro_mean:10.0, still_acc_range:0.050, still_min_s:2.0};
 
+/* Sample number -> pod micros: a straight line through the TIME anchors (the
+   sensor's clock against the pod's crystal), never n/ODR. Anchors more than
+   5 ms off the first fit are dropped once. As krec.py (np.polyfit). */
+function clockFit(time,H){
+  let wrap=0, prev=null; const an=time.map(x=>x[0]), au=time.map(x=>{ if(prev!==null && x[1]<prev-2147483648) wrap+=4294967296; prev=x[1]; return x[1]+wrap; });
+  if(time.length<2){
+    if(time.length===1) return {us:n=>au[0]+(n-an[0])*1e6/time[0][2], rate:time[0][2], rms:0};
+    return {us:n=>H.startUs+(n-H.startN)*1e6/H.odr, rate:H.odr, rms:0};
+  }
+  const fit=keep=>{ let m=0, sx=0, sy=0, sxx=0, sxy=0;
+    for(let i=0;i<an.length;i++) if(keep[i]){ const x=an[i]-an[0]; m++; sx+=x; sy+=au[i]; sxx+=x*x; sxy+=x*au[i]; }
+    const k=(m*sxy-sx*sy)/(m*sxx-sx*sx); return [k,(sy-k*sx)/m]; };
+  let keep=an.map(()=>true), k, b;
+  for(let it=0;it<2;it++){ [k,b]=fit(keep); const res=au.map((u,i)=>u-(k*(an[i]-an[0])+b));
+    if(keep.filter(x=>x).length>2) keep=res.map(r=>Math.abs(r)<5000); }
+  const res=au.map((u,i)=>u-(k*(an[i]-an[0])+b)).filter((r,i)=>keep[i]), mean=res.reduce((x,y)=>x+y,0)/res.length;
+  return {us:n=>b+k*(n-an[0]), rate:1e6/k, rms:Math.sqrt(res.reduce((x,y)=>x+(y-mean)**2,0)/res.length)};
+}
+
 /* KREC: 1 header, 2 IMU (gx gy gz ax ay az counts), 3 TIME, 7 events, 8 FSR
    (raw-r1, even length), 10 END. Times from the TIME anchors as krec.py. */
 function parseKrec(buf){
@@ -200,11 +219,8 @@ function parseKrec(buf){
     i=a+ln;
   }
   if(H.odr===undefined) throw new Error("no KREC header");
-  // the clock: nearest anchor at or before the sample, unwrapped
-  let wrap=0, prev=null; const tu=time.map(x=>{ if(prev!==null && x[1]<prev-2147483648) wrap+=4294967296; prev=x[1]; return x[1]+wrap; });
-  const sampleUs=n=>{ if(!time.length) return H.startUs+(n-H.startN)*1e6/H.odr;
-    let lo=0, hi=time.length-1; if(n<time[0][0]) return tu[0]+(n-time[0][0])*1e6/time[0][2];
-    while(lo<hi){ const m=(lo+hi+1)>>1; if(time[m][0]<=n) lo=m; else hi=m-1; } return tu[lo]+(n-time[lo][0])*1e6/time[lo][2]; };
+  // the clock: a line through the TIME anchors (unwrapped), as krec.py
+  const sampleUs=clockFit(time,H).us;
   // samples in order, first copy of each index (as krec.py's np.unique)
   const ord=imuN.map((n,k)=>k).sort((x,y)=>imuN[x]-imuN[y]||x-y), keep=[];
   for(const k of ord) if(!keep.length || imuN[keep[keep.length-1]]!==imuN[k]) keep.push(k);
@@ -395,13 +411,14 @@ function analyse(R,side){
     events:{imu:steps.map(s=>[n[s[0]],n[s[1]]]), fsr:ev.map(e=>[n[e[0]],n[e[1]]]), bouts:full.map(b=>({id:b.id,type:b.type,t0:b.t0,t1:b.t1}))}};
 }
 /* =============================== END GAITSEG =============================== */
-return {parseKrec, analyse, median};
+return {parseKrec, analyse, median, clockFit};
 })();
 
 /* ======================= constants ======================= */
 const SVC="f5a30001-7b4a-4b5c-9a2e-2f6b1d0c8e10";
 const CHR_STATUS="f5a30003-7b4a-4b5c-9a2e-2f6b1d0c8e10";
 const CHR_RAW="f5a3000c-7b4a-4b5c-9a2e-2f6b1d0c8e10";
+const CHR_REC="f5a3000a-7b4a-4b5c-9a2e-2f6b1d0c8e10";
 const NUS="6e400001-b5a3-f393-e0a9-e50e24dcca9e";
 const NUS_RX="6e400002-b5a3-f393-e0a9-e50e24dcca9e";
 const NUS_TX="6e400003-b5a3-f393-e0a9-e50e24dcca9e";
@@ -445,7 +462,7 @@ function newPod(side){
           s:null, nch:1, pins:[1], aLsb:0.000488, gLsb:0.070, rate:416, vbat:0, rec:false, fw:"", chip:"",
           anchorT:0, anchorN:-1, firstT:0, firstN:-1, lastN:-1, pkts:0, lostLive:0, marks:[], file:null, baseT:0,
           // recorder state, from the pod's own replies
-          gait:null, recSes:0, recT0:null, recFor:0, freeS:null, freeKB:null, saved:null, sessions:[], listing:false, erasing:false, recMsg:""};
+          gait:null, dl:null, recChr:null, recSes:0, recT0:null, recFor:0, freeS:null, freeKB:null, saved:null, sessions:[], listing:false, erasing:false, recMsg:""};
 }
 const pods={L:newPod("L"), R:newPod("R")};
 let offsetS=0;                                 // added to the right foot's file times
@@ -466,7 +483,7 @@ function onRaw(p,dv,tArr){
     const pred=p.anchorT+(nl-p.anchorN)/rate;
     p.anchorT = tArr<pred ? tArr : pred+(tArr-pred)/32; p.anchorN=nl;
     // the pod's real rate from 10 s on (the status packet only has whole Hz)
-    if(tArr-p.firstT>10){ const r=(nl-p.firstN)/(p.anchorT-p.firstT); if(r>300 && r<500) p.rate=r; }
+    if(!p.ratePrecise && tArr-p.firstT>10){ const r=(nl-p.firstN)/(p.anchorT-p.firstT); if(r>300 && r<500) p.rate=r; }
   }
   if(p.lastN>=0 && first>p.lastN+step) p.lostLive+=Math.round((first-p.lastN)/step)-1;
   p.lastN=nl; p.pkts++;
@@ -484,7 +501,9 @@ function onRaw(p,dv,tArr){
 }
 function onStatus(p,dv){
   if(dv.byteLength<8) return;
-  if(p.rate===416 || Math.abs(p.rate-dv.getUint16(2,true))>3) p.rate=dv.getUint16(2,true)||416;
+  // bytes 8-9 (raw-fixes): the measured rate in 1/100 Hz; older firmware: whole Hz in bytes 2-3
+  if(dv.byteLength>=10 && dv.getUint16(8,true)){ p.rate=dv.getUint16(8,true)/100; p.ratePrecise=true; }
+  else if(p.rate===416 || Math.abs(p.rate-dv.getUint16(2,true))>3) p.rate=dv.getUint16(2,true)||416;
   p.vbat=dv.getUint16(4,true);
   const ag=dv.getUint8(6), gr=dv.getUint8(7);          // +-g range, dps range / 125
   if(ag) p.aLsb=0.061*(ag/2)/1000; if(gr) p.gLsb=4.375*gr/1000;
@@ -539,6 +558,7 @@ async function connect(side){
       c.addEventListener("characteristicvaluechanged",e=>fn(p,e.target.value,now()-T0)); return c; }catch(e){ return null; } };
     await sub(CHR_STATUS,onStatus);
     const raw=await sub(CHR_RAW,onRaw);
+    p.recChr=await sub(CHR_REC,onRec);                 // download to this phone (raw-fixes and later)
     try{
       const nus=await server.getPrimaryService(NUS);
       p.nusRx=await nus.getCharacteristic(NUS_RX);
@@ -606,15 +626,8 @@ function parseKrec(buf){
   if(!r.hdr) throw new Error("no KREC header");
   if(i<u8.length && u8.subarray(i,i+64).some(b=>b!==0xFF)) r.problems.push("stopped reading at byte "+i+" of "+u8.length);
   if(!r.end) r.problems.push("no END record");
-  // the clock: sample -> micros (unwrapped), nearest anchor at or before
-  const T=r.time, H=r.hdr; let wrap=0, prev=null;
-  const tu=T.map(x=>{ if(prev!==null && x[1]<prev-2147483648) wrap+=4294967296; prev=x[1]; return x[1]+wrap; });
-  r.sampleUs=n=>{
-    if(!T.length) return H.startUs+(n-H.startN)*1e6/H.odr;
-    let lo=0, hi=T.length-1; if(n<T[0][0]) return tu[0]+(n-T[0][0])*1e6/T[0][2];
-    while(lo<hi){ const m=(lo+hi+1)>>1; if(T[m][0]<=n) lo=m; else hi=m-1; }
-    return tu[lo]+(n-T[lo][0])*1e6/T[lo][2];
-  };
+  // the clock: a line through the TIME anchors, the same fit as krec.py and the GAITSEG block
+  const CF=GS.clockFit(r.time,{startUs:r.hdr.startUs, startN:r.hdr.startN, odr:r.hdr.odr}); r.sampleUs=CF.us; r.clockRate=CF.rate; r.clockRms=CF.rms;
   r.dv=dv;
   return r;
 }
@@ -631,7 +644,7 @@ function fileToPod(p,r,name){
       [dv.getInt16(o,true)*gL, dv.getInt16(o+2,true)*gL, dv.getInt16(o+4,true)*gL], f);
   }
   Object.assign(p, newPod(p.side), {src:"file", name, s, nch, pins:H.pins.length?H.pins:Array.from({length:nch},(_,c)=>c+1),
-    rate:H.odr, fw:H.fw, chip:H.chip, aLsb:aL, gLsb:gL,
+    rate:r.clockRate||H.odr, fw:H.fw, chip:H.chip, aLsb:aL, gLsb:gL,
     marks:r.events.filter(e=>e.code===30).map(e=>(e.us-us0)/1e6),
     file:{session:H.session, gaps, problems:r.problems, end:r.end, samples:s.len, dur:s.len?s.cols.t[s.len-1]:0, fileSide:H.side}});
 }
@@ -1009,6 +1022,62 @@ function paintPods(){
    for how long, room left, the last saved session; then the sessions list. */
 const mmss=s=>Math.floor(s/60)+":"+String(Math.floor(s%60)).padStart(2,"0");
 function recPods(){ return ["L","R"].map(s=>pods[s]).filter(p=>(p.dev && p.nusRx) || p.src==="demo"); }
+/* ======================= download to this phone =======================
+   The recording is safe on the pod's flash first. The pod then sends it in
+   pieces at their byte offsets ([1] what is coming: session, length, CRC32;
+   [2] data at an offset; [3] all confirmed). This page keeps only bytes that
+   arrive in order, confirms them (Ra<n>), asks for a resend after a hole
+   (Rn<n>), checks length and CRC32 at the end and only then confirms (Rk).
+   The pod erases nothing; erase only after the file is saved. */
+const CRC_T=(()=>{ const t=new Uint32Array(256); for(let i=0;i<256;i++){ let c=i; for(let k=0;k<8;k++) c=(c>>>1)^(0xEDB88320&-(c&1)); t[i]=c>>>0; } return t; })();
+function crc32(u8){ let c=0xFFFFFFFF; for(let i=0;i<u8.length;i++) c=CRC_T[(c^u8[i])&255]^(c>>>8); return (c^0xFFFFFFFF)>>>0; }
+function dlCell(p,x){
+  const d=p.dl;
+  if(d && d.ses===x.ses){
+    if(d.state==="ok") return '✓ CRC ok <button class="btn" onclick="dlSave(\''+p.side+'\')">Save</button> <button class="btn" onclick="dlOpen(\''+p.side+'\')">Plot</button>';
+    if(d.state==="bad") return 'CRC wrong <button class="btn" onclick="dlStart(\''+p.side+'\','+x.ses+')">Again</button>';
+    return (d.len?Math.floor(100*d.have/d.len):0)+' % <button class="btn" onclick="dlCancel(\''+p.side+'\')">Stop</button>';
+  }
+  if(x.open || p.rec) return '–';
+  return '<button class="btn" onclick="dlStart(\''+p.side+'\','+x.ses+')">Download</button>';
+}
+function dlStart(side,ses){
+  const p=pods[side];
+  if(p.rec){ note("Stop the recording first.","warn"); return; }
+  if(!p.recChr){ note("This pod's firmware has no phone download: flash raw-fixes.","warn"); return; }
+  p.dl={ses, state:"wait", len:0, crc:0, buf:null, have:0, lastAck:0, ackedHave:0, lastNak:-9, t0:now(), resends:0};
+  sendText(p,"Rd"+ses); note("Downloading "+WORD[side]+" session "+ses+"…","ok"); paintPods();
+}
+function dlCancel(side){ const p=pods[side]; sendText(p,"Rd0"); p.dl=null; paintPods(); }
+function onRec(p,dv){
+  const d=p.dl; if(!d || dv.byteLength<3) return;
+  const k=dv.getUint8(0);
+  if(k===1 && dv.byteLength>=13){ d.len=dv.getUint32(5,true); d.crc=dv.getUint32(9,true); if(!d.buf || d.buf.length!==d.len){ d.buf=new Uint8Array(d.len); d.have=0; } d.state="run"; }
+  else if(k===2 && dv.byteLength>7 && d.buf){
+    const off=dv.getUint32(3,true), n=dv.byteLength-7;
+    if(off===d.have && off+n<=d.len){ d.buf.set(new Uint8Array(dv.buffer,dv.byteOffset+7,n),off); d.have+=n; }
+    else if(off>d.have && now()-d.lastNak>0.2){ sendText(p,"Rn"+d.have); d.lastNak=now(); d.resends++; }
+  } else if(k===3 && dv.byteLength>=11 && d.buf && d.have===d.len){
+    if(dv.getUint32(3,true)===d.len && crc32(d.buf)===d.crc && d.crc===dv.getUint32(7,true)){
+      d.state="ok"; sendText(p,"Rk");
+      log(WORD[p.side]+": session "+d.ses+" on this phone: "+d.len+" B, CRC ok, "+(now()-d.t0).toFixed(1)+" s, "+d.resends+" resend requests");
+      note(WORD[p.side]+" session "+d.ses+" is on this phone, checked (CRC ok). Save it before you erase the pod.","ok");
+    } else { d.state="bad"; note(WORD[p.side]+" session "+d.ses+": CRC does not match - download it again.","bad"); }
+  }
+  paintRecSoon();
+}
+setInterval(()=>{ for(const p of Object.values(pods)){ const d=p.dl; if(!d || d.state!=="run") continue;   // confirm what arrived
+  if(d.have!==d.ackedHave && (d.have-d.ackedHave>=2048 || now()-d.lastAck>0.1)){ sendText(p,"Ra"+d.have); d.ackedHave=d.have; d.lastAck=now(); } } },50);
+let recSoon=0; function paintRecSoon(){ if(!recSoon) recSoon=setTimeout(()=>{ recSoon=0; paintRec(); },250); }
+function dlFile(p){ const pad=n=>String(n).padStart(2,"0"), t=new Date();
+  return new File([p.dl.buf],t.getFullYear()+"-"+pad(t.getMonth()+1)+"-"+pad(t.getDate())+"_"+WORD[p.side]+"_session"+p.dl.ses+".krec",{type:"application/octet-stream"}); }
+async function dlSave(side){
+  const f=dlFile(pods[side]);
+  try{ if(navigator.canShare && navigator.canShare({files:[f]})){ await navigator.share({files:[f]}); return; } }catch(e){ if(e.name==="AbortError") return; }
+  const a=document.createElement("a"); a.href=URL.createObjectURL(f); a.download=f.name; document.body.appendChild(a); a.click(); setTimeout(()=>{ URL.revokeObjectURL(a.href); a.remove(); },1000);
+}
+function dlOpen(side){ const p=pods[side]; if(p.dev){ try{ p.dev.gatt.disconnect(); }catch(e){} } openFiles([dlFile(p)]); }
+
 function paintRec(){
   const ps=recPods(), host=$("recst");
   if(!ps.length){ host.innerHTML='<div class="empty sm">Connect a pod (or start the demo) to record.</div>'; $("seslist").innerHTML=""; $("rec").textContent="Record on the pods"; return; }
@@ -1031,10 +1100,10 @@ function paintRec(){
   // sessions on the pods (after "Recordings on the pods")
   const listed=ps.filter(p=>p.listed);
   if(!listed.length){ $("seslist").innerHTML=""; return; }
-  let h='<table><tr><th>pod</th><th>session</th><th>size</th><th>length</th></tr>';
+  let h='<table><tr><th>pod</th><th>session</th><th>size</th><th>length</th><th>to this phone</th></tr>';
   for(const p of listed){
-    if(!p.sessions.length) h+='<tr><td>'+WORD[p.side]+'</td><td colspan="3">none</td></tr>';
-    for(const x of p.sessions) h+='<tr><td>'+WORD[p.side]+'</td><td>'+x.ses+(x.open?" (recording)":"")+'</td><td>'+x.kb+' KB</td><td>~'+mmss(x.s)+'</td></tr>';
+    if(!p.sessions.length) h+='<tr><td>'+WORD[p.side]+'</td><td colspan="4">none</td></tr>';
+    for(const x of p.sessions) h+='<tr><td>'+WORD[p.side]+'</td><td>'+x.ses+(x.open?" (recording)":"")+'</td><td>'+x.kb+' KB</td><td>~'+mmss(x.s)+'</td><td>'+dlCell(p,x)+'</td></tr>';
   }
   h+='</table><p class="what">'+listed.map(p=>WORD[p.side]+": "+(p.freeKB!==null?p.freeKB+" KB free":"")).join(" · ")+". Download: <b>python tools\\krec.py pull COMx n</b> (n = session).</p>";
   $("seslist").innerHTML=h;

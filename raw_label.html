@@ -12,7 +12,7 @@
 :root{
   --bg:#0E1116; --surface:#161B22; --raised:#232B36; --line:#2A3340; --grid:#1E2630; --text:#E6EAF1; --muted:#8C99AB; --dim:#5F6B7C;
   --left:#4EA8FF; --right:#FF8A3D; --ok:#54DE93; --warn:#FFC24E; --bad:#FF5A5F;
-  --gyro:#5BD68A; --acc:#5BA8FF; --fsr:#E6EAF1; --ic:#FFC24E; --to:#C792EA; --stance:rgba(255,255,255,.06); --push:rgba(230,234,241,.10);
+  --gyro:#5BD68A; --acc:#5BA8FF; --fsr:#E6EAF1; --ic:#FFC24E; --to:#C792EA; --stance:rgba(255,255,255,.06); --push:rgba(230,234,241,.10); --pitch:#E6EAF1; --vang:#F06FB0;
   --f-display:"Archivo","Helvetica Neue",Helvetica,Arial,sans-serif;
   --f-body:"IBM Plex Sans","Helvetica Neue",Helvetica,Arial,sans-serif;
   --f-mono:"IBM Plex Mono","SF Mono",Menlo,Consolas,monospace;
@@ -39,7 +39,26 @@ label.l{font-size:12px;color:var(--muted)}
 .what{color:var(--muted);font-size:12.5px;margin:6px 0 0} .what b{color:var(--text);font-weight:500}
 input[type=file]{display:none}
 .vidwrap{background:#000;border-radius:8px;overflow:hidden;display:flex;justify-content:center}
-video{max-width:100%;max-height:52vh;display:block}
+video{max-width:100%;max-height:40vh;display:block}
+select.pick{max-width:min(100%,320px)}
+.vidbox{position:relative;display:inline-block;line-height:0;max-width:100%}
+canvas#ovl{position:absolute;left:0;top:0;width:100%;height:100%;cursor:crosshair}
+canvas.ang{height:90px} canvas.cyc{height:220px}
+td.c{text-align:center} tr.grp td{color:var(--muted);font-family:var(--f-body);font-size:12px;text-align:left;padding-top:10px}
+.card h3{font-family:var(--f-display);font-size:14px;margin:16px 0 6px;color:var(--text)}
+.kpis{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;margin:4px 0 4px}
+.kpi{background:var(--raised);border:1px solid var(--line);border-radius:8px;padding:8px 10px}
+.kpi .k{font-size:11.5px;color:var(--muted)} .kpi .v{font-family:var(--f-mono);font-size:19px;font-weight:600} .kpi .s{font-size:11.5px;color:var(--muted)}
+ul.qc{list-style:none;padding:0;margin:0;font-size:13px} ul.qc li{padding:2px 0} ul.qc li::before{display:inline-block;width:18px;font-weight:700}
+ul.qc li.ok::before{content:"✓";color:var(--ok)} ul.qc li.warn::before{content:"!";color:var(--warn)} ul.qc li.bad::before{content:"✕";color:var(--bad)}
+td.flag{color:var(--warn)} canvas.tl{height:54px}
+#actRep td,#coordTbl td,#boutTbl td{white-space:nowrap} #actRep td:first-child{white-space:normal;min-width:160px}
+details.what summary{cursor:pointer;color:var(--text)} details.what p{margin:6px 0}
+@media print{
+  :root{--bg:#fff;--surface:#fff;--raised:#f3f4f6;--line:#ccc;--grid:#e5e5e5;--text:#111;--muted:#555;--dim:#777;color-scheme:light}
+  body{background:#fff} .card:not(.rep),header .sub,.noprint,#note{display:none!important} .card{border:none;padding:0}
+  details.what{display:block} details.what>*{display:block} canvas{break-inside:avoid} table{font-size:11px}
+}
 .tc{font-family:var(--f-mono);font-size:13px;color:var(--muted)} .tc b{color:var(--text);font-weight:500}
 .two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:14px}
 @media (max-width:560px){ .two{grid-template-columns:minmax(0,1fr)} }
@@ -67,20 +86,46 @@ td{font-family:var(--f-mono)} th:first-child,td:first-child,th:nth-child(2),td:n
 <div class="card">
   <h2>Open</h2>
   <div class="row">
-    <button class="btn" id="openK">Open .krec files (left and right)</button><input type="file" id="fileK" accept=".krec" multiple>
-    <button class="btn" id="openV">Open video</button><input type="file" id="fileV" accept="video/*">
+    <button class="btn" id="openK">Open .krec files (left and right, one or more recordings)</button><input type="file" id="fileK" accept=".krec" multiple>
+    <button class="btn" id="openV">Open videos</button><input type="file" id="fileV" accept="video/*" multiple>
   </div>
   <div class="row">
     <label class="l" for="offR">Right − left (s)</label><input type="number" id="offR" step="0.001" value="0">
-    <span class="what" style="margin:0">Feet lined up by the two recordings' start (the page sends Rf to both at once); nudge here.</span>
+    <span class="what" style="margin:0">Feet lined up by the two recordings' start (the page sends Rf to both at once); nudge here. Kept per recording.</span>
   </div>
   <div class="note" id="note"></div>
 </div>
 
 <div class="card" id="vidCard">
-  <h2>Video</h2>
-  <div class="vidwrap"><video id="vid" playsinline muted></video></div>
+  <h2>Video and signals</h2>
+  <div class="row" style="margin-bottom:8px">
+    <label class="l" for="vidSel">Video</label><select id="vidSel" class="pick"></select>
+    <label class="l" for="recSel">Recording</label><select id="recSel" class="pick"></select>
+    <span class="what" style="margin:0">Each video remembers its recording, offset and fps; pick a recording while a video is shown to pair them.</span>
+  </div>
+  <div class="vidwrap"><div class="vidbox"><video id="vid" playsinline muted></video><canvas id="ovl"></canvas></div></div>
   <div class="row" style="margin-top:8px">
+    <label class="l" for="win">Window</label>
+    <select id="win"><option value="1">1 s</option><option value="2" selected>2 s</option><option value="4">4 s</option><option value="10">10 s</option><option value="30">30 s</option></select>
+    <label class="l" for="flt">Display filter</label>
+    <select id="flt"><option value="0" selected>raw</option><option value="30">30 Hz</option><option value="15">15 Hz</option><option value="8">8 Hz</option></select>
+    <span class="tc" id="ptime"></span>
+  </div>
+  <div class="two" id="plots"></div>
+  <div class="legend"><span><i style="border-color:var(--gyro)"></i>gyro, main axis (°/s)</span><span><i style="border-color:var(--acc)"></i>|a| (g, right scale)</span>
+    <span><i style="border-color:var(--ic);border-top-style:dashed"></i>IC (IMU)</span><span><i style="border-color:var(--to);border-top-style:dashed"></i>TO (IMU)</span>
+    <span><i style="border-color:var(--to)"></i>TO (toe sensor)</span><span>shaded: stance (IMU) / push-off (sensor)</span><span><i style="border-color:#fff"></i>your labels</span>
+    <span><i style="border-color:var(--pitch)"></i>foot pitch, IMU (°, toe up +)</span><span><i style="border-color:var(--vang);border-top-style:dotted"></i>foot angle, video track</span></div>
+  <div class="row trk" style="margin-top:10px">
+    <span class="l">Points:</span>
+    <select id="trkKind"><option value="L heel">Left heel</option><option value="L toe">Left toe</option><option value="R heel">Right heel</option><option value="R toe">Right toe</option><option value="- marker">Marker</option></select>
+    <button class="btn" id="trkAdd">Add point</button>
+    <select id="trkSel" class="pick"></select>
+    <button class="btn" id="trkBack">◀ Track</button><button class="btn" id="trkFwd">Track ▶</button><button class="btn" id="trkStop" disabled>Stop</button><button class="btn" id="trkDel">Delete</button>
+    <label class="l"><input type="checkbox" id="trail" checked> trail</label>
+    <span class="tc" id="trkMsg"></span>
+  </div>
+  <div class="row" style="margin-top:10px">
     <button class="btn" id="b10">−10</button><button class="btn" id="b1">−1</button>
     <button class="btn" id="play">Play</button>
     <button class="btn" id="f1">+1</button><button class="btn" id="f10">+10</button>
@@ -89,8 +134,10 @@ td{font-family:var(--f-mono)} th:first-child,td:first-child,th:nth-child(2),td:n
     <span class="tc" id="tc"></span>
   </div>
   <div class="row">
+    <button class="btn" id="autoLed">Find LED flash automatically</button>
     <button class="btn" id="led">This frame: first LED flash</button>
     <label class="l" for="offV">video − pods (s)</label><input type="number" id="offV" step="0.001" value="0">
+    <span class="tc" id="syncMsg"></span>
   </div>
   <div class="row">
     <span class="l">Label at this frame:</span>
@@ -98,21 +145,47 @@ td{font-family:var(--f-mono)} th:first-child,td:first-child,th:nth-child(2),td:n
     <button class="btn R" id="lRIC">Right IC <span class="kbd">o</span></button><button class="btn R" id="lRTO">Right TO <span class="kbd">p</span></button>
     <button class="btn" id="undo">Undo</button>
   </div>
-  <p class="what">Keys: <span class="kbd">←</span> <span class="kbd">→</span> one frame, <span class="kbd">Shift</span>+arrows 10, <span class="kbd">space</span> play / pause. The LED ring is on the right pod: step to the first frame where it lights at the start, then press the LED button. Labels are compared with the nearest IMU and pressure event.</p>
+  <p class="what">Keys: <span class="kbd">←</span> <span class="kbd">→</span> one frame, <span class="kbd">Shift</span>+arrows 10, <span class="kbd">space</span> play / pause. The LED ring is on the right pod: step to the first frame where it lights at the start, then press the LED button. Labels are compared with the nearest IMU and pressure event.
+    Tap a plot to move the video there. Pressure: the toe sensor sees the push-off and its fall at toe-off, not the heel strike, so IC comes from the IMU only.
+    Points: pick a kind, press <b>Add point</b> and click it on the video, then <b>Track</b>; with a point selected, a click on the video moves it at this frame (corrects a drifting track). A heel and a toe on the same foot give the video foot angle (camera side-on).</p>
 </div>
 
-<div class="card">
-  <h2>Signals and events</h2>
-  <div class="row">
-    <label class="l" for="win">Window</label>
-    <select id="win"><option value="1">1 s</option><option value="2" selected>2 s</option><option value="4">4 s</option><option value="10">10 s</option><option value="30">30 s</option></select>
-    <span class="tc" id="ptime"></span>
+<div class="card rep" id="repCard">
+  <h2>Gait and running report <span id="repTitle" style="text-transform:none;letter-spacing:0;color:var(--text)"></span></h2>
+  <div class="kpis" id="kpis"></div>
+  <h3>Data quality</h3>
+  <ul class="qc" id="qc"></ul>
+  <div id="actRep"></div>
+  <h3>Coordination and variability</h3>
+  <div class="tbl" id="coordTbl"></div>
+  <h3>Activity timeline</h3>
+  <canvas id="timeline" class="tl"></canvas>
+  <div class="tbl" id="boutTbl"></div>
+  <h3>Trends over the session</h3>
+  <div class="row noprint"><label class="l" for="trendSel">Metric</label><select id="trendSel"></select></div>
+  <canvas id="trend" class="cyc"></canvas>
+  <h3>Gait cycle (IC → IC), mean ± SD</h3>
+  <div class="row noprint">
+    <label class="l" for="cycAct">Activity</label><select id="cycAct"><option value="walking">walking</option><option value="running">running</option></select>
+    <label class="l" for="cycVar">Angle</label><select id="cycVar"><option value="c">foot pitch (toe up +)</option><option value="e">eversion (pronation +)</option></select>
+    <span class="tc" id="cycN"></span>
   </div>
-  <div class="legend"><span><i style="border-color:var(--gyro)"></i>gyro, main axis (°/s)</span><span><i style="border-color:var(--acc)"></i>|a| (g, right scale)</span>
-    <span><i style="border-color:var(--ic);border-top-style:dashed"></i>IC (IMU)</span><span><i style="border-color:var(--to);border-top-style:dashed"></i>TO (IMU)</span>
-    <span><i style="border-color:var(--to)"></i>TO (toe sensor)</span><span>shaded: stance (IMU) / push-off (sensor)</span><span><i style="border-color:#fff"></i>your labels</span></div>
-  <div class="two" id="plots"></div>
-  <p class="what">Tap a plot to move the video there. Pressure: the toe sensor sees the push-off and its fall at toe-off, not the heel strike, so IC comes from the IMU only.</p>
+  <canvas id="cyc" class="cyc"></canvas>
+  <div class="tbl" id="cmpTbl" style="margin-top:10px"></div>
+  <div class="row noprint" style="margin-top:8px">
+    <button class="btn" id="prt">Print / save PDF</button><button class="btn" id="jsonR">Export report JSON</button>
+    <button class="btn" id="csvM">Export stride metrics CSV</button><button class="btn" id="csvT">Export tracks CSV</button>
+  </div>
+  <details class="what" id="methods"><summary>Methods and definitions</summary>
+    <p><b>Events</b>: initial contact (IC) and toe-off (TO) from the IMU, by the GAITSEG rules (tools/gaitseg.py); bouts of at least 4 regular strides. Tables use the strides of gait bouts (turning strides left out).</p>
+    <p><b>Activity</b>: each stride is running when its duty factor (contact / stride time) is below 50 %, walking otherwise (walking always has double support, so its duty factor is above 50 %). A bout is labelled by the majority of its strides.</p>
+    <p><b>Spatial</b>: per stride, strapdown integration of the foot pod from flat foot to the next flat foot (the 50 ms of least rotation in each stance), gravity removed, velocity drift removed linearly to zero at both flat feet (ZUPT). Stride length = horizontal displacement; speed = stride length / stride time; step length = speed × step time; foot height = highest point of the pod in swing.</p>
+    <p><b>Foot angles</b>: the rotation since flat foot, split into pitch (about the axis across the walking direction, toe up +) then roll (about the foot's forward axis), drift removed linearly. Foot strike angle = pitch at IC; strike type after Altman &amp; Davis 2012: rearfoot &gt; 8°, midfoot −1.6…8°, forefoot &lt; −1.6°. Eversion (pronation +) is the roll toward the inside; pronation excursion = maximum eversion in contact minus eversion at IC; pronation velocity = its peak rate before the maximum. Angles are relative to the foot at mid-stance and assume the pod's forward motion follows the foot's long axis.</p>
+    <p><b>Running, spring-mass model</b> (Morin et al. 2005): peak vertical force F = m g (π/2)(t<sub>f</sub>/t<sub>c</sub> + 1); centre-of-mass drop in contact Δy = F t<sub>c</sub>²/(m π²) − g t<sub>c</sub>²/8; vertical stiffness F/Δy per kg; vertical oscillation = Δy + g t<sub>f</sub>²/8 (rise in flight); vertical ratio = oscillation / step length. Flight time is measured between the feet when both are open and lined up, else estimated as stride/2 − contact.</p>
+    <p><b>Loading</b>: impact = peak |a| of the pod from −30 to +50 ms around IC; braking = peak deceleration of the pod along the walking direction in the same window (a foot measure, not the body's).</p>
+    <p><b>Symmetry</b>: SI = 100 (L − R) / mean(L, R), flagged above 10 %; for angles the difference L − R is shown, flagged above 5°. Balance = L / (L + R), as running watches show contact-time balance. <b>Coordination</b>: phase of the other foot's IC in each stride (ideal 180°); PCI = CV(phase) + mean |phase − 180°| / 180° × 100 (Plotnik et al. 2007), lower is better, ~2–4 % in healthy walking. <b>Variability</b>: CV = SD / mean; DFA α of the stride-time series (needs ≥ 64 strides).</p>
+    <p><b>Not derivable</b> from foot pods alone: pelvic / trunk motion, joint angles above the foot, true ground reaction forces, running power. Vertical oscillation and peak force are model estimates from contact and flight times.</p>
+  </details>
 </div>
 
 <div class="card">
@@ -351,47 +424,304 @@ function analyse(R,side){
 }
 /* =============================== END GAITSEG =============================== */
 
+/* ======================= ANALYSIS (on top of GAITSEG, reads only) =======================
+   Per foot, from analyse()'s strides:
+   - flat foot: the 50 ms window of lowest |gyro| in each stance (as analyse() uses for gravity)
+   - ZUPT strapdown, flat foot -> next flat foot: quaternion from gyro, acceleration to the
+     world frame, gravity removed, velocity integrated and its drift removed (v = 0 at both
+     flat feet), then position: stride length, speed, max foot height, height change
+   - foot pitch: the world-frame rotation since flat foot, about the axis across the walking
+     direction, toe up positive; linear drift removed so it ends at 0 at the next flat foot
+   - zero-phase Butterworth low-pass (display only; events stay GAITSEG's). */
+const DEG=Math.PI/180, G0=9.80665;
+const qmul=(a,b)=>[a[0]*b[0]-a[1]*b[1]-a[2]*b[2]-a[3]*b[3], a[0]*b[1]+a[1]*b[0]+a[2]*b[3]-a[3]*b[2], a[0]*b[2]-a[1]*b[3]+a[2]*b[0]+a[3]*b[1], a[0]*b[3]+a[1]*b[2]-a[2]*b[1]+a[3]*b[0]];
+const qconj=q=>[q[0],-q[1],-q[2],-q[3]];
+function qrot(q,v){ const r=qmul(qmul(q,[0,v[0],v[1],v[2]]),qconj(q)); return [r[1],r[2],r[3]]; }
+function qnorm(q){ const l=Math.hypot(q[0],q[1],q[2],q[3]); return [q[0]/l,q[1]/l,q[2]/l,q[3]/l]; }
+// the rotation taking unit vector u onto +z
+function qToUp(u){ const d=u[2]; if(d<-0.999999) return [0,1,0,0];
+  const ax=[u[1],-u[0],0], s=Math.sqrt(2*(1+d)); return qnorm([s/2, ax[0]/s, ax[1]/s, 0]); }
+
+// zero-phase 2nd-order Butterworth low-pass (filtfilt), started at the first / last sample
+function butterLP(x,fc,fs){
+  if(!(fc>0) || fc>=fs/2) return x;
+  const K=Math.tan(Math.PI*fc/fs), nrm=1/(1+Math.SQRT2*K+K*K), b0=K*K*nrm, b1=2*b0, b2=b0, a1=2*(K*K-1)*nrm, a2=(1-Math.SQRT2*K+K*K)*nrm;
+  const pass=(src,dst,dir)=>{ const N=src.length; if(!N) return; const s0=dir>0?0:N-1; let x1=src[s0], x2=x1, y1=x1, y2=x1;
+    for(let k=0,i=s0;k<N;k++,i+=dir){ const v=src[i], y=b0*v+b1*x1+b2*x2-a1*y1-a2*y2; x2=x1; x1=v; y2=y1; y1=y; dst[i]=y; } };
+  const y=new Float64Array(x.length), z=new Float64Array(x.length); pass(x,y,1); pass(y,z,-1); return z;
+}
+
+// centre of the q-sample window with the lowest mean |gyro| in [i0, i1)
+function flatFoot(gn,i0,i1,q){
+  if(i1-i0<=q) return Math.max(0,Math.min(gn.length-1,(i0+i1)>>1));
+  let sum=0; for(let i=i0;i<i0+q;i++) sum+=gn[i]; let best=sum, kb=i0;
+  for(let i=i0+1;i+q<=i1;i++){ sum+=gn[i+q-1]-gn[i-1]; if(sum<best-1e-12){ best=sum; kb=i; } }
+  return kb+(q>>1);
+}
+
+// one ZUPT segment, sample fa (flat) -> fb (flat)
+function zupt(R,fa,fb){
+  const fs=R.H.odr, t=R.t, K=fb-fa, h=Math.max(1,Math.floor(0.025*fs));
+  const up=[0,0,0]; let m=0; for(let i=Math.max(0,fa-h);i<=Math.min(R.N-1,fa+h);i++){ for(let c=0;c<3;c++) up[c]+=R.acc[c][i]; m++; }
+  const gm=Math.hypot(up[0],up[1],up[2])/m; for(let c=0;c<3;c++) up[c]/=m*gm;    // gm: what this accelerometer reads for 1 g
+  let q=qToUp(up); const Q=new Array(K+1), A=new Float64Array(3*(K+1));
+  for(let k=0;k<=K;k++){ const i=fa+k; Q[k]=q;
+    const a=qrot(q,[R.acc[0][i],R.acc[1][i],R.acc[2][i]]); A[3*k]=a[0]*G0/gm; A[3*k+1]=a[1]*G0/gm; A[3*k+2]=(a[2]-gm)*G0/gm;
+    if(k<K){ const dt=t[i+1]-t[i], w=[0,1,2].map(c=>0.5*(R.g[c][i]+R.g[c][i+1])*DEG*dt), th=Math.hypot(w[0],w[1],w[2]);
+      if(th>1e-12){ const s=Math.sin(th/2)/th; q=qnorm(qmul(q,[Math.cos(th/2),w[0]*s,w[1]*s,w[2]*s])); } } }
+  const T=t[fb]-t[fa], V=new Float64Array(3*(K+1)), P=new Float64Array(3*(K+1));
+  for(let k=1;k<=K;k++){ const dt=t[fa+k]-t[fa+k-1]; for(let c=0;c<3;c++) V[3*k+c]=V[3*(k-1)+c]+0.5*(A[3*k+c]+A[3*(k-1)+c])*dt; }
+  const vEnd=[V[3*K],V[3*K+1],V[3*K+2]];
+  for(let k=0;k<=K;k++){ const r=T>0?(t[fa+k]-t[fa])/T:0; for(let c=0;c<3;c++) V[3*k+c]-=vEnd[c]*r; }
+  let vmax=0, kv=0;
+  for(let k=1;k<=K;k++){ const dt=t[fa+k]-t[fa+k-1]; for(let c=0;c<3;c++) P[3*k+c]=P[3*(k-1)+c]+0.5*(V[3*k+c]+V[3*(k-1)+c])*dt;
+    const vh=Math.hypot(V[3*k],V[3*k+1]); if(vh>vmax){ vmax=vh; kv=k; } }
+  let zmax=0; for(let k=0;k<=K;k++) if(P[3*k+2]>zmax) zmax=P[3*k+2];
+  const len=Math.hypot(P[3*K],P[3*K+1]);
+  // walking direction: the displacement, or the swing velocity when the foot barely moved (treadmill, in place)
+  let d=len>0.15?[P[3*K]/len,P[3*K+1]/len]:(vmax>0?[V[3*kv]/vmax,V[3*kv+1]/vmax]:[1,0]);
+  /* The rotation since flat foot, in the heading frame B = [d forward, l left, z up], split as
+     yaw * pitch(about l) * roll(about the foot's own forward axis) (ZYX: sagittal first, then frontal).
+     pitch: toe up +. roll: + = the top of the foot tilts right (left foot: eversion, right foot: inversion). */
+  const D3=[d[0],d[1],0], L3=[-d[1],d[0],0], Z3=[0,0,1], q0c=qconj(Q[0]), pitch=new Float64Array(K+1), roll=new Float64Array(K+1), af=new Float64Array(K+1);
+  for(let k=0;k<=K;k++){ const r=qmul(Q[k],q0c), Md=qrot(r,D3), Ml=qrot(r,L3), Mz=qrot(r,Z3);
+    pitch[k]=Math.asin(Math.max(-1,Math.min(1,Md[2])))/DEG;          // -asin(-R20): toe up +
+    roll[k]=Math.atan2(Ml[2],Mz[2])/DEG;
+    af[k]=A[3*k]*d[0]+A[3*k+1]*d[1]; }                                  // forward acceleration, m/s^2
+  const pe=pitch[K], re=roll[K]; for(let k=0;k<=K;k++){ const w=T>0?(t[fa+k]-t[fa])/T:0; pitch[k]-=pe*w; roll[k]-=re*w; }
+  return {len, speedMax:vmax, zmax, dz:P[3*K+2], pitch, roll, af, drift:Math.hypot(vEnd[0],vEnd[1],vEnd[2]), pitchDrift:pe, rollDrift:re};
+}
+
+/* Foot strike from the foot strike angle (pitch at IC relative to flat foot), thresholds of
+   Altman & Davis 2012 (Gait Posture 35:298): rearfoot > 8°, midfoot -1.6..8°, forefoot < -1.6°. */
+const strikeOf=a=>a===null||!Number.isFinite(a)?null:a>8?"rearfoot":a<-1.6?"forefoot":"midfoot";
+
+/* Spring-mass model of running (Morin et al. 2005, J Appl Biomech 21:167), from contact time tc
+   and flight time tf (s): peak vertical force, centre-of-mass drop during contact, vertical
+   stiffness per kg; vertical oscillation = the drop + the ballistic rise in flight (g tf^2 / 8). */
+function springMass(tc,tf){
+  if(!(tc>0) || !(tf>=0)) return null;
+  const g=G0, Fm=g*(Math.PI/2)*(tf/tc+1), dy=Fm*tc*tc/(Math.PI*Math.PI)-g*tc*tc/8;
+  if(!(dy>0)) return null;
+  return {fmax_bw:Fm/g, dy_m:dy, kvert_nmkg:Fm/dy, vo_m:dy+g*tf*tf/8};
+}
+
+/* Detrended fluctuation analysis (Peng 1995; Hausdorff 1995 for stride intervals): alpha of the
+   stride-time series; ~0.75-1.0 in healthy gait, toward 0.5 (random) with less control. */
+function dfaAlpha(x){
+  const N=x.length; if(N<64) return null;
+  const m=mean(x), y=new Float64Array(N); let c=0; for(let i=0;i<N;i++){ c+=x[i]-m; y[i]=c; }
+  const pts=[];
+  for(let n=4;n<=Math.floor(N/4);n=Math.max(n+1,Math.round(n*1.25))){
+    let s=0, cnt=0;
+    for(let b=0;b+n<=N;b+=n){ let sx=0, sy=0, sxx=0, sxy=0; for(let i=0;i<n;i++){ sx+=i; sy+=y[b+i]; sxx+=i*i; sxy+=i*y[b+i]; }
+      const k=(n*sxy-sx*sy)/(n*sxx-sx*sx), a0=(sy-k*sx)/n; for(let i=0;i<n;i++){ const e=y[b+i]-(a0+k*i); s+=e*e; } cnt+=n; }
+    pts.push([Math.log(n),0.5*Math.log(s/cnt)]); }
+  if(pts.length<4) return null;
+  const mx=mean(pts.map(p=>p[0])), my=mean(pts.map(p=>p[1])); let num_=0, den=0; for(const [a,b] of pts){ num_+=(a-mx)*(b-my); den+=(a-mx)**2; }
+  return num_/den;
+}
+
+/* Per-foot extras, parallel to A.rows (same strides in the same order).
+   Pass 1: ZUPT segment for each stride, filled into continuous series (pitch, roll, forward
+   acceleration) that are NaN outside the strides; consecutive strides share their flat foot,
+   so the series are continuous through a bout. Pass 2: per-stride metrics on each stride's own
+   stance (IC -> TO), which uses the previous segment for IC -> flat foot (the first stride of a
+   bout has none: those metrics are empty there). */
+function analyseMore(R,A,side){
+  const fs=R.H.odr, N=R.N, t=R.t, steps=A.steps, q=Math.max(1,Math.floor(0.05*fs)), sgnEv=side==="L"?1:-1;
+  const gn=new Float64Array(N); for(let i=0;i<N;i++) gn[i]=Math.hypot(R.g[0][i],R.g[1][i],R.g[2][i]);
+  const S=[]; for(let j=0;j+1<steps.length;j++){ const ic=steps[j][0], ic2=steps[j+1][0], to=steps[j+1][1]; if(ic<to && to<ic2) S.push({ic,to,ic2,j}); }
+  const pitch=new Float64Array(N).fill(NaN), ever=new Float64Array(N).fill(NaN), af=new Float64Array(N).fill(NaN), rows=[], cyc=[];
+  for(const b of A.bouts){ if(b.type!=="gait" && b.type!=="turning") continue;
+    for(let k=b.s0;k<=b.s1;k++){ const s=S[k], j=s.j;
+      const fa=flatFoot(gn,s.ic,s.to,q), nextTo=j+2<steps.length && steps[j+2][1]>s.ic2?steps[j+2][1]:Math.min(N-1,s.ic2+(s.to-s.ic));
+      const fb=flatFoot(gn,s.ic2,nextTo,q), Z=fb>fa+q?zupt(R,fa,fb):null, stride=t[s.ic2]-t[s.ic];
+      if(Z) for(let i=0;i<Z.pitch.length;i++){ pitch[fa+i]=Z.pitch[i]; ever[fa+i]=sgnEv*Z.roll[i]; af[fa+i]=Z.af[i]; }
+      let lo=Infinity, hi=-Infinity; if(Z) for(const v of Z.pitch){ if(v<lo) lo=v; if(v>hi) hi=v; }
+      const stance=t[s.to]-t[s.ic], duty=stance/stride;
+      rows.push({bout:b.id, bout_type:b.type, activity:duty<0.5?"running":"walking", ic:s.ic, to:s.to, ic2:s.ic2, fa, fb, ic_s:t[s.ic], t_axis:null,
+        stride_s:stride, gct_ms:1000*stance, duty_pct:100*duty,
+        stride_length_m:Z?Z.len:null, speed_mps:Z?Z.len/stride:null, max_height_cm:Z?100*Z.zmax:null, dz_cm:Z?100*Z.dz:null,
+        swing_peak_speed_mps:Z?Z.speedMax:null, pitch_to_deg:Z?Z.pitch[s.to-fa]:null,
+        pitch_rom_deg:Z?hi-lo:null, vel_drift_mps:Z?Z.drift:null, pitch_drift_deg:Z?Z.pitchDrift:null, roll_drift_deg:Z?Z.rollDrift:null}); } }
+  // pass 2: this stride's own contact
+  const fin=(arr,i0,i1)=>{ if(i0<0||i1>=N) return false; for(let i=i0;i<=i1;i++) if(!Number.isFinite(arr[i])) return false; return true; };
+  const w0=Math.round(0.03*fs), w1=Math.round(0.05*fs);
+  for(const r of rows){
+    const fsa=fin(pitch,r.ic,r.ic)?pitch[r.ic]:null;
+    r.strike_angle_deg=fsa; r.strike=strikeOf(fsa);
+    if(fin(ever,r.ic,r.to)){ let mx=-Infinity, kmx=r.ic, vmax=0; const e0=ever[r.ic];
+      for(let i=r.ic;i<=r.to;i++){ if(ever[i]>mx){ mx=ever[i]; kmx=i; } }
+      for(let i=r.ic+1;i<=kmx;i++){ const v=(ever[i]-ever[i-1])*fs; if(v>vmax) vmax=v; }
+      r.eversion_ic_deg=e0; r.pronation_exc_deg=mx-e0; r.pronation_vel_dps=vmax; r.pronation_time_pct=100*(kmx-r.ic)/(r.to-r.ic);
+    } else { r.eversion_ic_deg=r.pronation_exc_deg=r.pronation_vel_dps=r.pronation_time_pct=null; }
+    if(fin(af,r.ic-w0,r.ic+w1)){ let mn=Infinity; for(let i=r.ic-w0;i<=r.ic+w1;i++) if(af[i]<mn) mn=af[i]; r.braking_g=Math.max(0,-mn/G0); } else r.braking_g=null;
+  }
+  // gait-cycle normalised pitch and eversion, IC -> IC
+  for(const r of rows){ if(r.bout_type!=="gait") continue; const L=r.ic2-r.ic;
+    if(L<=2 || !fin(pitch,r.ic,r.ic2) || !fin(ever,r.ic,r.ic2)) continue;
+    const c=new Float64Array(101), e=new Float64Array(101);
+    for(let p=0;p<=100;p++){ const x=r.ic+p/100*L, i=Math.min(r.ic2-1,Math.floor(x)), f=x-i; c[p]=pitch[i]+(pitch[i+1]-pitch[i])*f; e[p]=ever[i]+(ever[i+1]-ever[i])*f; }
+    cyc.push({c, e, toPct:100*(r.to-r.ic)/L, activity:r.activity}); }
+  return {rows, pitch, ever, af, cyc, gn, filt:{}};
+}
+function filtered(F,fc){ const X=F.X; if(!(fc>0)) return {main:F.A.main, a:F.A.a};
+  if(!X.filt[fc]) X.filt[fc]={main:butterLP(F.A.main,fc,F.R.H.odr), a:butterLP(F.A.a,fc,F.R.H.odr)}; return X.filt[fc]; }
+
+const mean=v=>v.length?v.reduce((x,y)=>x+y,0)/v.length:null;
+const sd=v=>{ if(v.length<2) return null; const m=mean(v); return Math.sqrt(v.reduce((x,y)=>x+(y-m)**2,0)/(v.length-1)); };
+const num=v=>v.filter(x=>x!==null && x!==undefined && x!=="" && Number.isFinite(+x)).map(Number);
+
+/* Two feet on the shared axis: for each stride of foot `a` (IC -> TO -> IC2), the other foot's
+   next IC (IC_b) in it.
+   walking (IC_b before TO_a): double support = (TO_b - IC_a) + (TO_a - IC_b), TO_b = b's TO after IC_a
+   running (IC_b after TO_a):  flight after a's push-off = IC_b - TO_a
+   both: step time IC_a -> IC_b, and the phase 360 (IC_b - IC_a) / stride for the PCI.
+   A step that is not 20-80 % of the stride is taken as a missed event (or a sync error) and dropped. */
+function bilateral(rec,a,b){
+  const Fa=rec[a], Fb=rec[b]; const none={ds_pct:null, step_ms:null, flight_ms:null, phase_deg:null};
+  if(!Fa||!Fb) return Fa?Fa.A.rows.map(()=>none):[];
+  const tb=Fb.R.t, ICb=Fb.A.steps.map(s=>toAxis(b,tb[s[0]],rec)).sort((x,y)=>x-y), TOb=Fb.A.steps.map(s=>toAxis(b,tb[s[1]],rec)).sort((x,y)=>x-y);
+  const after=(arr,x)=>{ const k=lower(arr,x); return k<arr.length?arr[k]:null; };
+  return Fa.A.rows.map(r=>{ const ic=toAxis(a,r.ic_s,rec), to=toAxis(a,r.to_s,rec), T=r.stride_ms/1000, ic2=ic+T;
+    const icb=after(ICb,ic+1e-6); if(icb===null||icb>=ic2) return none;
+    const ph=(icb-ic)/T; if(ph<0.2||ph>0.8) return none;
+    const out={ds_pct:null, step_ms:1000*(icb-ic), flight_ms:null, phase_deg:360*ph};
+    if(icb<to){ const tob=after(TOb,ic); if(tob!==null && tob<icb) out.ds_pct=100*((tob-ic)+(to-icb))/T; }
+    else out.flight_ms=1000*(icb-to);
+    return out; });
+}
+
+/* ---- video point tracking: normalised cross-correlation template matching ---- */
+const TRK={busy:false, stop:false, pw:0, ph:0, cv:null, ctx:null};
+function grabGray(){
+  const vw=vid.videoWidth, vh=vid.videoHeight; if(!vw) return null;
+  const pw=Math.min(640,vw), ph=Math.round(vh*pw/vw);
+  if(!TRK.cv){ TRK.cv=document.createElement("canvas"); TRK.ctx=TRK.cv.getContext("2d",{willReadFrequently:true}); }
+  if(TRK.cv.width!==pw||TRK.cv.height!==ph){ TRK.cv.width=pw; TRK.cv.height=ph; } TRK.pw=pw; TRK.ph=ph;
+  TRK.ctx.drawImage(vid,0,0,pw,ph); const d=TRK.ctx.getImageData(0,0,pw,ph).data, g=new Float32Array(pw*ph);
+  for(let i=0,j=0;i<g.length;i++,j+=4) g[i]=0.299*d[j]+0.587*d[j+1]+0.114*d[j+2];
+  return {g, w:pw, h:ph};
+}
+const tplHalf=w=>Math.round(w*0.018)+5, searchRad=w=>Math.round(w*0.035)+8;
+function patch(img,cx,cy,hw){ const n=2*hw+1, p=new Float32Array(n*n);
+  for(let y=0;y<n;y++){ const yy=Math.min(img.h-1,Math.max(0,Math.round(cy)-hw+y));
+    for(let x=0;x<n;x++){ const xx=Math.min(img.w-1,Math.max(0,Math.round(cx)-hw+x)); p[y*n+x]=img.g[yy*img.w+xx]; } } return p; }
+// best NCC match of template tpl around (cx, cy) in image pixels; sub-pixel by parabola fit
+function nccSearch(img,tpl,hw,cx,cy,rad){
+  const n=2*hw+1, M=n*n; let tm=0; for(let i=0;i<M;i++) tm+=tpl[i]; tm/=M;
+  const tz=new Float32Array(M); let tn=0; for(let i=0;i<M;i++){ tz[i]=tpl[i]-tm; tn+=tz[i]*tz[i]; } tn=Math.sqrt(tn)||1;
+  const W=2*rad+1, sc=new Float32Array(W*W).fill(-1), x0=Math.round(cx), y0=Math.round(cy); let best=-2, bx=0, by=0;
+  for(let dy=-rad;dy<=rad;dy++){ const top=y0+dy-hw; if(top<0||top+n>img.h) continue;
+    for(let dx=-rad;dx<=rad;dx++){ const left=x0+dx-hw; if(left<0||left+n>img.w) continue;
+      let s=0, s2=0, sx=0;
+      for(let y=0;y<n;y++){ const o=(top+y)*img.w+left, to=y*n; for(let x=0;x<n;x++){ const v=img.g[o+x]; s+=v; s2+=v*v; sx+=v*tz[to+x]; } }
+      const vn=Math.sqrt(Math.max(1e-6,s2-s*s/M)), r=sx/(vn*tn); sc[(dy+rad)*W+dx+rad]=r;
+      if(r>best){ best=r; bx=dx; by=dy; } } }
+  const at=(dx,dy)=>Math.abs(dx)>rad||Math.abs(dy)>rad?-1:sc[(dy+rad)*W+dx+rad];
+  const sub=(m,c,p)=>{ const den=m-2*c+p; return Math.abs(den)>1e-9&&m>-1&&p>-1?Math.max(-0.5,Math.min(0.5,0.5*(m-p)/den)):0; };
+  return {x:x0+bx+sub(at(bx-1,by),best,at(bx+1,by)), y:y0+by+sub(at(bx,by-1),best,at(bx,by+1)), s:best};
+}
+
 /* ======================= page ======================= */
 const $=id=>document.getElementById(id);
 const CSS=getComputedStyle(document.documentElement), col=v=>CSS.getPropertyValue(v).trim();
 const C={grid:col("--grid"), line:col("--line"), dim:col("--dim"), gyro:col("--gyro"), acc:col("--acc"), fsr:col("--fsr"), ic:col("--ic"), to:col("--to"),
-  stance:col("--stance"), push:col("--push"), L:col("--left"), R:col("--right"), text:col("--text")};
+  stance:col("--stance"), push:col("--push"), L:col("--left"), R:col("--right"), text:col("--text"), pitch:col("--pitch"), vang:col("--vang")};
 const WORD={L:"left", R:"right"};
-const feet={L:null, R:null};          // {R:parsed, A:analysis, name, start}
-let offR=0, offV=0, winS=2, podT=0;     // podT: the cursor, in "time since the left recording's start"
-const labels=[];
+/* Recordings: one per left/right pair, keyed by pairKey(). `feet` is the one on
+   screen: {key, L, R, offR}, each foot {R:parsed, A:analysis, name, start}.
+   Videos: {name, url, offV, fps, rec (a recording key or null), t (last position)}. */
+const recs=new Map();
+let feet={key:null, L:null, R:null, offR:0};
+const videos=[]; let curVid=-1;
+let offV=0, winS=2, podT=0;              // podT: the cursor, in "time since the left recording's start"
+const labels=[];                         // {rec, video (name), side, kind, axis, vt}
 function note(s,k){ $("note").textContent=s; $("note").className="note"+(k?" "+k:""); }
 function startOf(R){ const e=R.events.find(e=>e.code===40); return e?e.t:0; }
-// a foot's own time <-> the shared axis (seconds since its recording started; right nudged by offR)
-const toAxis=(side,t)=>t-feet[side].start+(side==="R"?offR:0);
-const fromAxis=(side,x)=>x+feet[side].start-(side==="R"?offR:0);
+// a foot's own time <-> the shared axis (seconds since its recording started; right nudged by rec.offR)
+const toAxis=(side,t,rec=feet)=>t-rec[side].start+(side==="R"?rec.offR:0);
+const fromAxis=(side,x,rec=feet)=>x+rec[side].start-(side==="R"?rec.offR:0);
+
+// the session number from the KREC header (first record, as raw.html reads it); null if absent
+function krecSession(buf){ const u8=new Uint8Array(buf); return u8.length>=10 && u8[0]===1 ? new DataView(buf).getUint16(8,true) : null; }
+// which foot: the header's side byte, else the file name (kine_left_* / kine_right_*), else null
+function sideOf(name,H){ if(H.side==="L"||H.side==="R") return H.side; if(/left/i.test(name)) return "L"; if(/right/i.test(name)) return "R"; return null; }
+
+/* Which recording a .krec file belongs to: files with the same key are the left
+   and right halves of one recording. name: the file name (e.g. kine_left_*.krec),
+   session: the header's session number (or null), H: the parsed header. */
+function pairKey(name, session, H){
+  // kine_left_<rest>.krec / kine_right_<rest>.krec -> <rest> (a rename-proof session header is the fallback)
+  const m=name.match(/^kine[_-](?:left|right)[_-]?(.*?)(?:\.krec)?$/i);
+  if(m && m[1]) return m[1];
+  if(session!==null) return "session "+session;
+  return name.replace(/\.krec$/i,"");
+}
 
 async function openKrec(files){
+  let last=null;
   for(const f of files){
     try{
-      const R=parseKrec(await f.arrayBuffer());
-      let side=R.H.side==="L"||R.H.side==="R"?R.H.side:(!feet.L?"L":"R");
+      const buf=await f.arrayBuffer(), R=parseKrec(buf), key=String(pairKey(f.name, krecSession(buf), R.H));
+      let rec=recs.get(key); if(!rec){ rec={key, L:null, R:null, offR:0}; recs.set(key,rec); }
+      const side=sideOf(f.name,R.H)||(!rec.L?"L":"R");
       const A=analyse(R,side);
-      feet[side]={R, A, name:f.name, start:startOf(R)};
-      const ok=A.rows.length;
-      note(f.name+": "+WORD[side]+" foot, "+A.steps.length+" IMU steps, "+A.fsr.length+" push-offs on the toe sensor, "+ok+" strides in gait bouts.","ok");
+      rec[side]={R, A, X:analyseMore(R,A,side), name:f.name, start:startOf(R)}; last=rec;
+      note(f.name+": "+WORD[side]+" foot of recording "+key+", "+A.steps.length+" IMU steps, "+A.fsr.length+" push-offs on the toe sensor, "+A.rows.length+" strides in gait bouts.","ok");
     }catch(e){ note(f.name+": "+e.message,"bad"); }
   }
-  layout(); summary();
+  if(last) selectRec(last.key); else lists();
 }
-function anyFoot(){ return feet.L||feet.R; }
+// show a recording; the video on screen (if any) is paired with it
+function selectRec(key){
+  const rec=recs.get(key); if(!rec) return;
+  feet=rec; $("offR").value=rec.offR;
+  if(curVid>=0) videos[curVid].rec=key;
+  lists(); layout(); summary(); labelTable(); report(); maybeAutoSync();
+}
+// show a video, with its own offset and fps, and the recording paired with it
+function selectVid(i){
+  if(TRK.busy){ note("Stop the tracking first.","warn"); lists(); return; }
+  if(curVid>=0) videos[curVid].t=vid.currentTime;
+  const v=videos[i]; if(!v) return; curVid=i;
+  vid.pause(); $("play").textContent="Play";
+  vid.src=v.url; vid.defaultPlaybackRate=vid.playbackRate=+$("speed").value;
+  vid.addEventListener("loadedmetadata",()=>{ v.vw=vid.videoWidth; v.vh=vid.videoHeight; if(curVid===i){ vid.currentTime=v.t; maybeAutoSync(); } },{once:true});
+  $("syncMsg").textContent=v.sync||"";
+  offV=v.offV; $("offV").value=offV; $("fps").value=v.fps;
+  if(v.rec!==null && recs.has(v.rec)) selectRec(v.rec);
+  else { v.rec=feet.key; lists(); report(); }
+  trkList(); redraw();
+}
+function lists(){
+  const opt=(v,t,sel)=>'<option value="'+String(v).replace(/"/g,"&quot;")+'"'+(sel?" selected":"")+'>'+t.replace(/</g,"&lt;")+'</option>';
+  $("recSel").innerHTML=recs.size?[...recs.values()].map(r=>opt(r.key,r.key+"  ("+(r.L?"L":"–")+" "+(r.R?"R":"–")+")",r===feet)).join(""):opt("","no recordings",true);
+  $("vidSel").innerHTML=videos.length?videos.map((v,i)=>opt(i,v.name+"  →  "+(v.rec===null?"no recording":v.rec),i===curVid)).join(""):opt("","no videos",true);
+  $("recSel").disabled=!recs.size; $("vidSel").disabled=!videos.length;
+}
 
 /* ---- video ---- */
 const vid=$("vid");
 const fps=()=>+$("fps").value||240;
-function stepFrames(k){ if(!vid.src) { podT+=k/fps(); redraw(); return; } vid.pause(); vid.currentTime=Math.max(0,vid.currentTime+k/fps()); }
+// frame f shows from f/fps to (f+1)/fps; seeking to the middle of a frame lands on it in every browser
+const frameOf=t=>Math.floor(t*fps()+1e-4), frameT=f=>(f+0.5)/fps();
+function stepFrames(k){ if(TRK.busy) return; if(!vid.src) { podT+=k/fps(); redraw(); return; } vid.pause();
+  const last=vid.duration?frameOf(vid.duration)-1:Infinity; vid.currentTime=frameT(Math.max(0,Math.min(last,frameOf(vid.currentTime)+k))); }
 vid.addEventListener("timeupdate",()=>{ podT=vid.currentTime-offV; redraw(); });
 vid.addEventListener("seeked",()=>{ podT=vid.currentTime-offV; redraw(); });
 function rafLoop(){ if(!vid.paused){ podT=vid.currentTime-offV; redraw(); } requestAnimationFrame(rafLoop); }
 requestAnimationFrame(rafLoop);
 $("openV").onclick=()=>$("fileV").click();
-$("fileV").onchange=e=>{ const f=e.target.files[0]; if(!f) return; vid.src=URL.createObjectURL(f); vid.playbackRate=+$("speed").value; note("Video: "+f.name+". Set the fps if it is not 239.69 (iPhone 240 fps slow motion).","ok"); e.target.value=""; };
-$("play").onclick=()=>{ if(!vid.src) return; if(vid.paused){ vid.playbackRate=+$("speed").value; vid.play(); $("play").textContent="Pause"; } else { vid.pause(); $("play").textContent="Play"; } };
+$("fileV").onchange=e=>{ const fs=[...e.target.files]; if(!fs.length) return;
+  for(const f of fs) videos.push({name:f.name, url:URL.createObjectURL(f), offV:0, fps:239.69, rec:feet.key, t:0, tracks:[]});
+  selectVid(videos.length-fs.length);
+  note((fs.length>1?fs.length+" videos":"Video: "+fs[0].name)+", paired with "+(feet.key===null?"no recording yet":"recording "+feet.key)+". Set the fps if it is not 239.69 (iPhone 240 fps slow motion).","ok"); e.target.value=""; };
+$("vidSel").onchange=e=>{ if(e.target.value!=="") selectVid(+e.target.value); };
+$("recSel").onchange=e=>{ if(e.target.value!==""){ selectRec(e.target.value); if(curVid>=0) note(videos[curVid].name+" is now paired with recording "+e.target.value+".","ok"); } };
+$("fps").oninput=e=>{ if(curVid>=0) videos[curVid].fps=+e.target.value||240; redraw(); };
+$("play").onclick=()=>{ if(!vid.src||TRK.busy) return; if(vid.paused){ vid.playbackRate=+$("speed").value; vid.play(); $("play").textContent="Pause"; } else { vid.pause(); $("play").textContent="Play"; } };
 $("speed").onchange=()=>{ vid.playbackRate=+$("speed").value; };
 $("b10").onclick=()=>stepFrames(-10); $("b1").onclick=()=>stepFrames(-1); $("f1").onclick=()=>stepFrames(1); $("f10").onclick=()=>stepFrames(10);
 $("led").onclick=()=>{
@@ -399,10 +729,135 @@ $("led").onclick=()=>{
   const side=feet.R?"R":"L", e=ref.R.events.find(e=>e.code===20);
   if(!e){ note("No LED flash in the "+WORD[side]+" recording.","warn"); return; }
   offV=vid.currentTime-toAxis(side,e.t); $("offV").value=offV.toFixed(3); podT=vid.currentTime-offV;
-  note("Video lined up: this frame = the "+WORD[side]+" pod's first LED flash ("+e.t.toFixed(3)+" s into its recording). video − pods = "+offV.toFixed(3)+" s.","ok"); redraw();
+  if(curVid>=0){ videos[curVid].offV=offV; videos[curVid].sync="LED flash set by hand at frame "+frameOf(vid.currentTime); $("syncMsg").textContent=videos[curVid].sync; }
+  note("Video lined up: this frame = the "+WORD[side]+" pod's first LED flash ("+e.t.toFixed(3)+" s into its recording). video − pods = "+offV.toFixed(3)+" s.","ok"); redraw(); report();
 };
-$("offV").oninput=e=>{ offV=+e.target.value||0; if(vid.src) podT=vid.currentTime-offV; redraw(); };
-$("offR").oninput=e=>{ offR=+e.target.value||0; redraw(); };
+$("offV").oninput=e=>{ offV=+e.target.value||0; if(curVid>=0){ videos[curVid].offV=offV; videos[curVid].sync="offset typed in"; $("syncMsg").textContent=videos[curVid].sync; } if(vid.src) podT=vid.currentTime-offV; redraw(); report(); };
+
+/* ---- automatic video sync: the right pod's first LED flash (event 20) in the video ----
+   Coarse pass: one sample per ~1/30 s of video over the first 45 s, scoring each against the one
+   before by (pixels that brighten by > 45 levels) - (pixels that darken by as much); a flash is
+   a local brightening, motion brightens and darkens about equally, a whole-frame change (exposure,
+   lights) is ignored. The first sample scoring far above the running baseline (median + 8 MAD)
+   is the flash; a fine pass frame by frame between the two coarse samples finds its first frame. */
+// flash score of frame b against frame a (grey, same size): local brightening, 0 for whole-frame changes
+function ledScore(a,b){ let up=0, dn=0; for(let i=0;i<a.length;i++){ const d=b[i]-a[i]; if(d>45) up++; else if(d<-45) dn++; } return up>0.05*a.length?0:Math.max(0,up-dn); }
+// the threshold over the scores so far (none before 8): median + 8 MAD, at least 6 pixels
+function ledThreshold(sc){ if(sc.length<8) return Infinity; const med=median(sc), mad=median(sc.map(x=>Math.abs(x-med))); return Math.max(6,med+8*(mad+0.75)); }
+function ledEvent(rec){ for(const s of ["R","L"]){ const F=rec[s]; const e=F&&F.R.events.find(e=>e.code===20); if(e) return {side:s, e}; } return null; }
+function maybeAutoSync(){
+  if(curVid<0||TRK.busy) return; const v=videos[curVid];
+  if(v.autoTried||v.sync||v.rec!==feet.key||!vid.videoWidth||!ledEvent(feet)) return;
+  setTimeout(autoLed,0);
+}
+async function autoLed(){
+  if(curVid<0||TRK.busy||!vid.videoWidth) return;
+  const v=videos[curVid], L=ledEvent(feet), msg=s=>{ $("syncMsg").textContent=s; };
+  if(!L){ msg("no LED flash event in this recording"); return; }
+  v.autoTried=true; vid.pause(); $("play").textContent="Play"; TRK.busy=true; TRK.stop=false; trkList();
+  const back=vid.currentTime, pw=Math.min(320,vid.videoWidth), ph=Math.max(1,Math.round(vid.videoHeight*pw/vid.videoWidth));
+  const cnv=document.createElement("canvas"); cnv.width=pw; cnv.height=ph; const cx=cnv.getContext("2d",{willReadFrequently:true});
+  const grab=()=>{ cx.drawImage(vid,0,0,pw,ph); const d=cx.getImageData(0,0,pw,ph).data, g=new Uint8Array(pw*ph); for(let i=0,j=0;i<g.length;i++,j+=4) g[i]=(d[j]*77+d[j+1]*150+d[j+2]*29)>>8; return g; };
+  const score=ledScore, F=fps(), last=frameOf(vid.duration)-1, endF=Math.min(last,Math.round(45*F)), stepF=Math.max(1,Math.round(F/30));
+  let prev=null, prevF=0, sc=[], hit=null;
+  for(let f=Math.round(0.2*F); f<=endF && !TRK.stop; f+=stepF){
+    await seekFrame(f); const g=grab();
+    if(prev){ const s=score(prev,g);
+      const thr=ledThreshold(sc); if(s>=thr){ hit={f, pf:prevF, s, thr}; break; }
+      sc.push(s); }
+    prev=g; prevF=f; if(sc.length%20===0) msg("looking for the LED flash… "+(f/F).toFixed(1)+" s");
+  }
+  let res=null;
+  if(hit && !TRK.stop){ await seekFrame(hit.pf); let p=grab(), best=-1, bf=hit.f;
+    for(let f=hit.pf+1;f<=hit.f;f++){ await seekFrame(f); const g=grab(), s=score(p,g); if(s>best){ best=s; bf=f; } p=g; }
+    res={f:bf, ratio:hit.s/hit.thr}; }
+  TRK.busy=false; trkList();
+  if(res){ offV=frameT(res.f)-toAxis(L.side,L.e.t); v.offV=offV; $("offV").value=offV.toFixed(3);
+    v.sync="LED flash found automatically at frame "+res.f+" ("+(res.ratio>=2?"clear":"weak, check it")+")"; await seekFrame(res.f); podT=vid.currentTime-offV;
+    note("Video lined up automatically: frame "+res.f+" = the "+WORD[L.side]+" pod's first LED flash. video − pods = "+offV.toFixed(3)+" s. If it is wrong, step to the flash and press the LED button.",res.ratio>=2?"ok":"warn"); }
+  else { vid.currentTime=back; v.sync=null; note(TRK.stop?"LED search stopped.":"No LED flash found in the first 45 s of the video: step to it and press the LED button, or type the offset.","warn"); }
+  msg(v.sync||(TRK.stop?"LED search stopped":"LED flash not found")); TRK.stop=false; report(); redraw();
+}
+$("autoLed").onclick=()=>{ if(curVid>=0){ videos[curVid].autoTried=false; autoLed(); } };
+$("offR").oninput=e=>{ feet.offR=+e.target.value||0; redraw(); labelTable(); report(); };
+$("flt").onchange=redraw;
+
+/* ---- point tracking UI ---- */
+const TCOL={"L heel":"#4EA8FF","L toe":"#9CD0FF","R heel":"#FF8A3D","R toe":"#FFC29A"};
+let addMode=false, curTrk=-1;
+const tracks=()=>curVid>=0?videos[curVid].tracks:[];
+function trkMsg(s){ $("trkMsg").textContent=s; }
+function trkList(){
+  const T=tracks(); if(curTrk>=T.length) curTrk=T.length-1;
+  $("trkSel").innerHTML=T.length?T.map((tr,i)=>'<option value="'+i+'"'+(i===curTrk?" selected":"")+'>'+tr.name+" ("+tr.pts.size+" frames)</option>").join(""):'<option value="">no points</option>';
+  $("trkSel").disabled=!T.length; $("trkFwd").disabled=$("trkBack").disabled=$("trkDel").disabled=!T.length||TRK.busy;
+  $("trkAdd").disabled=TRK.busy||curVid<0; $("trkStop").disabled=!TRK.busy;
+}
+$("trkSel").onchange=e=>{ curTrk=+e.target.value; redraw(); };
+$("trkAdd").onclick=()=>{ if(curVid<0) return; addMode=true; trkMsg("click the "+$("trkKind").selectedOptions[0].text.toLowerCase()+" on the video"); };
+$("trkDel").onclick=()=>{ const T=tracks(); if(curTrk<0||!T[curTrk]) return; T.splice(curTrk,1); curTrk=T.length-1; trkList(); redraw(); report(); };
+$("trkStop").onclick=()=>{ TRK.stop=true; };
+$("trail").onchange=redraw;
+// set a track's point by hand at this frame (normalised video coordinates); tracking takes its template from here
+function placePoint(tr,f,nx,ny){ tr.pts.set(f,{x:nx,y:ny,s:1,man:true}); }
+$("ovl").addEventListener("click",e=>{
+  if(curVid<0||!vid.videoWidth||TRK.busy) return;
+  const r=e.currentTarget.getBoundingClientRect(), nx=(e.clientX-r.left)/r.width, ny=(e.clientY-r.top)/r.height, f=frameOf(vid.currentTime), T=tracks();
+  if(addMode){ const kind=$("trkKind").value, [side,part]=kind.split(" "), same=T.filter(t=>t.kind===kind).length;
+    const tr={name:(side==="-"?"marker":kind)+(same?" "+(same+1):""), kind, side:side==="-"?null:side, part:side==="-"?null:part, pts:new Map(), color:TCOL[kind]||"#F06FB0"};
+    T.push(tr); curTrk=T.length-1; addMode=false; placePoint(tr,f,nx,ny); trkMsg(tr.name+" placed at frame "+f+"; press Track ▶ or ◀"); }
+  else if(T[curTrk]){ placePoint(T[curTrk],f,nx,ny); trkMsg(T[curTrk].name+" set at frame "+f); }
+  trkList(); redraw(); report();
+});
+function seekFrame(f){ return new Promise(res=>{ let done=false; const fin=()=>{ if(done) return; done=true; res(); };
+  vid.addEventListener("seeked",()=>{ if(vid.requestVideoFrameCallback){ vid.requestVideoFrameCallback(fin); setTimeout(fin,150); } else fin(); },{once:true});
+  vid.currentTime=frameT(f); }); }
+/* Track the selected point from this frame, dir = +1 forward / -1 backward: search around the
+   constant-velocity prediction, keep the template (blended toward the new look while the match
+   is good), stop when the match drops below 0.5 or at the end of the video. */
+async function trackRun(dir){
+  const tr=tracks()[curTrk]; if(!tr||TRK.busy||!vid.videoWidth) return;
+  let f=frameOf(vid.currentTime), p=tr.pts.get(f);
+  if(!p){ trkMsg("place "+tr.name+" on this frame first (click it)"); return; }
+  vid.pause(); $("play").textContent="Play"; TRK.busy=true; TRK.stop=false; trkList();
+  let img=grabGray(), hw=tplHalf(img.w), rad=searchRad(img.w), tpl=patch(img,p.x*img.w,p.y*img.h,hw), prev=null, n=0, ssum=0, why="stopped";
+  const last=vid.duration?frameOf(vid.duration)-1:0, t0=performance.now();
+  while(!TRK.stop){ const nf=f+dir; if(nf<0||nf>last){ why="end of video"; break; }
+    await seekFrame(nf); img=grabGray(); if(!img){ why="no frame"; break; }
+    const cx=p.x*img.w+(prev?(p.x-prev.x)*img.w:0), cy=p.y*img.h+(prev?(p.y-prev.y)*img.h:0);
+    const m=nccSearch(img,tpl,hw,cx,cy,rad);
+    if(m.s<0.5){ why="lost at frame "+nf+" (match "+m.s.toFixed(2)+"): click the point there and track again"; break; }
+    const q={x:m.x/img.w, y:m.y/img.h, s:m.s};
+    if(tr.pts.get(nf)?.man){ why="reached a hand-placed point at frame "+nf; break; }
+    tr.pts.set(nf,q); n++; ssum+=m.s; prev=p; p=q; f=nf;
+    if(m.s>0.85){ const np=patch(img,m.x,m.y,hw); for(let i=0;i<tpl.length;i++) tpl[i]=0.85*tpl[i]+0.15*np[i]; }
+    podT=vid.currentTime-offV; redraw();
+    if(n%10===0){ trkMsg(tr.name+": "+n+" frames, mean match "+(ssum/n).toFixed(2)+", "+(n/((performance.now()-t0)/1000)).toFixed(0)+" frames/s"); trkList(); }
+  }
+  TRK.busy=false; trkList(); report(); redraw();
+  trkMsg(tr.name+": "+n+" frames tracked"+(n?", mean match "+(ssum/n).toFixed(2):"")+" — "+why);
+}
+$("trkFwd").onclick=()=>trackRun(1); $("trkBack").onclick=()=>trackRun(-1);
+/* the foot angle seen by the camera, from a heel and a toe track of one foot: the heel->toe line
+   against the horizontal, toe up positive whichever way the person walks; per frame */
+function videoAngle(side){
+  const T=tracks(), h=T.find(t=>t.side===side&&t.part==="heel"), o=T.find(t=>t.side===side&&t.part==="toe"); if(!h||!o) return [];
+  const vw=vid.videoWidth||1, vh=vid.videoHeight||1, out=[];
+  for(const [f,ph] of h.pts){ const po=o.pts.get(f); if(!po) continue; const dx=(po.x-ph.x)*vw, dy=(po.y-ph.y)*vh;
+    out.push({f, axis:frameT(f)-offV, deg:Math.atan2(-dy,Math.abs(dx))/DEG}); }
+  return out.sort((a,b)=>a.f-b.f);
+}
+/* video angle vs IMU pitch on the frames where both exist: offset (median difference, the marker
+   line is not the sensor's axis), RMSE after the offset, Pearson r */
+function compareAngles(side){
+  const F=feet[side]; if(!F) return null; const va=videoAngle(side); if(!va.length) return null;
+  const t=F.R.t, P=F.X.pitch, pr=[];
+  for(const v of va){ const tt=fromAxis(side,v.axis); if(tt<t[0]||tt>t[F.R.N-1]) continue; const i=Math.min(F.R.N-1,lower(t,tt)), y=P[i]; if(Number.isFinite(y)) pr.push([v.deg,y,v]); }
+  if(pr.length<5) return {n:pr.length, va};
+  const off=median(pr.map(p=>p[0]-p[1])), mx=mean(pr.map(p=>p[0])), my=mean(pr.map(p=>p[1]));
+  let sxy=0, sxx=0, syy=0, se=0; for(const [x,y] of pr){ sxy+=(x-mx)*(y-my); sxx+=(x-mx)**2; syy+=(y-my)**2; se+=(x-off-y)**2; }
+  return {n:pr.length, va, off, rmse:Math.sqrt(se/pr.length), r:sxy/Math.sqrt(sxx*syy||1)};
+}
 $("openK").onclick=()=>$("fileK").click();
 $("fileK").onchange=e=>{ openKrec([...e.target.files]); e.target.value=""; };
 $("win").onchange=e=>{ winS=+e.target.value; redraw(); };
@@ -418,22 +873,22 @@ document.addEventListener("keydown",e=>{
 /* ---- labels by hand ---- */
 function addLabel(side,kind){
   if(!feet[side]){ note("No "+WORD[side]+" recording open.","warn"); return; }
-  labels.push({side, kind, axis:podT, video:vid.src?vid.currentTime:null}); labelTable(); redraw();
+  labels.push({rec:feet.key, video:curVid>=0?videos[curVid].name:null, side, kind, axis:podT, vt:vid.src?vid.currentTime:null}); labelTable(); redraw();
 }
 $("lLIC").onclick=()=>addLabel("L","IC"); $("lLTO").onclick=()=>addLabel("L","TO"); $("lRIC").onclick=()=>addLabel("R","IC"); $("lRTO").onclick=()=>addLabel("R","TO");
 $("undo").onclick=()=>{ labels.pop(); labelTable(); redraw(); };
 function nearest(list,x){ let b=null, d=Infinity; for(const v of list){ const dd=Math.abs(v-x); if(dd<d){ d=dd; b=v; } } return d<=0.3?b:null; }
 function labelRows(){
-  return labels.map(L=>{ const F=feet[L.side], A=F.A, t=F.R.t;
-    const imu=A.steps.map(s=>toAxis(L.side,t[s[L.kind==="IC"?0:1]])), fsr=L.kind==="TO"?A.fsr.map(e=>toAxis(L.side,t[e[1]])):[];
+  return labels.map(L=>{ const rec=recs.get(L.rec), F=rec[L.side], A=F.A, t=F.R.t;
+    const imu=A.steps.map(s=>toAxis(L.side,t[s[L.kind==="IC"?0:1]],rec)), fsr=L.kind==="TO"?A.fsr.map(e=>toAxis(L.side,t[e[1]],rec)):[];
     const ni=nearest(imu,L.axis), nf=nearest(fsr,L.axis);
-    return {side:WORD[L.side], kind:L.kind, video_s:L.video, pod_s:fromAxis(L.side,L.axis), imu_err_ms:ni===null?null:(ni-L.axis)*1000, fsr_err_ms:nf===null?null:(nf-L.axis)*1000}; });
+    return {recording:L.rec, video:L.video, side:WORD[L.side], kind:L.kind, video_s:L.vt, pod_s:fromAxis(L.side,L.axis,rec), imu_err_ms:ni===null?null:(ni-L.axis)*1000, fsr_err_ms:nf===null?null:(nf-L.axis)*1000}; });
 }
 function labelTable(){
   const rs=labelRows(); if(!rs.length){ $("labTbl").innerHTML=""; return; }
-  const f=v=>v===null?"–":(v>=0?"+":"")+v.toFixed(0);
-  let h='<table><tr><th>foot</th><th>label</th><th>video s</th><th>recording s</th><th>IMU − you (ms)</th><th>toe sensor − you (ms)</th></tr>';
-  for(const r of rs) h+='<tr><td>'+r.side+'</td><td>'+r.kind+'</td><td>'+(r.video===null||r.video_s===null?"–":r.video_s.toFixed(3))+'</td><td>'+r.pod_s.toFixed(3)+'</td><td>'+f(r.imu_err_ms)+'</td><td>'+f(r.fsr_err_ms)+'</td></tr>';
+  const f=v=>v===null?"–":(v>=0?"+":"")+v.toFixed(0), esc=s=>s===null?"–":String(s).replace(/</g,"&lt;");
+  let h='<table><tr><th>recording</th><th>video</th><th>foot</th><th>label</th><th>video s</th><th>recording s</th><th>IMU − you (ms)</th><th>toe sensor − you (ms)</th></tr>';
+  for(const r of rs) h+='<tr><td>'+esc(r.recording)+'</td><td>'+esc(r.video)+'</td><td>'+r.side+'</td><td>'+r.kind+'</td><td>'+(r.video_s===null?"–":r.video_s.toFixed(3))+'</td><td>'+r.pod_s.toFixed(3)+'</td><td>'+f(r.imu_err_ms)+'</td><td>'+f(r.fsr_err_ms)+'</td></tr>';
   const by=k=>{ const v=rs.map(r=>r[k]).filter(x=>x!==null); return v.length?"median "+f(median(v))+" ms over "+v.length:"–"; };
   h+='</table><p class="what">IMU − you: '+by("imu_err_ms")+' · toe sensor − you: '+by("fsr_err_ms")+'</p>';
   $("labTbl").innerHTML=h;
@@ -447,10 +902,11 @@ function layout(){
     const c=document.createElement("div");
     c.innerHTML='<div class="colh '+side+'">'+(side==="L"?"Left":"Right")+' <span style="font-weight:400;font-size:12px;color:var(--muted)">'+feet[side].name+'</span></div>'
       +'<canvas class="bouts"></canvas><div class="ph"><span>gyro, main axis · |a|</span><span class="v1"></span></div><canvas class="plot"></canvas>'
-      +'<div class="ph"><span>toe pressure (counts)</span><span class="v2"></span></div><canvas class="fsr"></canvas>';
+      +'<div class="ph"><span>toe pressure (counts)</span><span class="v2"></span></div><canvas class="fsr"></canvas>'
+      +'<div class="ph"><span>foot pitch (°)</span><span class="v3"></span></div><canvas class="ang"></canvas>';
     host.appendChild(c);
     const cs=c.querySelectorAll("canvas");
-    panels.push({side, bouts:cs[0], imu:cs[1], fsr:cs[2], v1:c.querySelector(".v1"), v2:c.querySelector(".v2")});
+    panels.push({side, bouts:cs[0], imu:cs[1], fsr:cs[2], ang:cs[3], v1:c.querySelector(".v1"), v2:c.querySelector(".v2"), v3:c.querySelector(".v3")});
     for(const cv of cs) cv.addEventListener("click",e=>{ const r=cv.getBoundingClientRect(), x=(e.clientX-r.left)/r.width;
       const t=podT-winS/2+x*winS; if(vid.src){ vid.pause(); vid.currentTime=Math.max(0,t+offV); } else { podT=t; redraw(); } });
   }
@@ -462,9 +918,10 @@ function lower(T,x){ let lo=0, hi=T.length; while(lo<hi){ const m=(lo+hi)>>1; if
 let pending=false;
 function redraw(){ if(pending) return; pending=true; requestAnimationFrame(()=>{ pending=false; draw(); }); }
 function draw(){
-  $("tc").innerHTML=vid.src?"video <b>"+vid.currentTime.toFixed(3)+" s</b> · frame "+Math.round(vid.currentTime*fps()):"no video";
+  $("tc").innerHTML=vid.src?"video <b>"+vid.currentTime.toFixed(3)+" s</b> · frame "+frameOf(vid.currentTime):"no video";
   $("ptime").textContent="recordings: "+podT.toFixed(3)+" s after the start";
   for(const P of panels) drawFoot(P);
+  drawOverlay();
 }
 function drawFoot(P){
   const F=feet[P.side], R=F.R, A=F.A, t=R.t, x0=podT-winS/2, x1=podT+winS/2;
@@ -475,7 +932,7 @@ function drawFoot(P){
       ctx.strokeStyle=C.ic; let x=X(t[s[0]]); if(x>=0&&x<=W){ ctx.beginPath(); ctx.moveTo(x,0); ctx.lineTo(x,H); ctx.stroke(); }
       ctx.strokeStyle=C.to; x=X(t[s[1]]); if(x>=0&&x<=W){ ctx.beginPath(); ctx.moveTo(x,0); ctx.lineTo(x,H); ctx.stroke(); } }
     ctx.setLineDash([]);
-    for(const L of labels) if(L.side===P.side){ const x=(L.axis-x0)/winS*W; if(x<0||x>W) continue; ctx.strokeStyle="#fff"; ctx.lineWidth=2*r; ctx.beginPath(); ctx.moveTo(x,0); ctx.lineTo(x,H); ctx.stroke();
+    for(const L of labels) if(L.side===P.side && L.rec===feet.key){ const x=(L.axis-x0)/winS*W; if(x<0||x>W) continue; ctx.strokeStyle="#fff"; ctx.lineWidth=2*r; ctx.beginPath(); ctx.moveTo(x,0); ctx.lineTo(x,H); ctx.stroke();
       ctx.fillStyle="#fff"; ctx.font=(10*r)+"px "+CSS.getPropertyValue("--f-mono"); ctx.fillText(L.kind,x+3*r,11*r); }
     ctx.strokeStyle=C.text; ctx.globalAlpha=.8; ctx.lineWidth=1*r; ctx.beginPath(); ctx.moveTo(W/2,0); ctx.lineTo(W/2,H); ctx.stroke(); ctx.globalAlpha=1;
   };
@@ -489,8 +946,9 @@ function drawFoot(P){
     ctx.fillStyle=C.text; ctx.font=(10*r)+"px "+CSS.getPropertyValue("--f-mono"); ctx.fillText(label,4*r,H-4*r); }
   // gyro main axis + |a|
   { const cv=P.imu, [W,H,r]=sizeCv(cv), ctx=cv.getContext("2d"); ctx.clearRect(0,0,W,H);
-    let gmax=200; for(let i=i0;i<i1;i++) gmax=Math.max(gmax,Math.abs(A.main[i]));
-    let amax=3; for(let i=i0;i<i1;i++) amax=Math.max(amax,A.a[i]);
+    const S=filtered(F,+$("flt").value), MAIN=S.main, ACC=S.a;
+    let gmax=200; for(let i=i0;i<i1;i++) gmax=Math.max(gmax,Math.abs(MAIN[i]));
+    let amax=3; for(let i=i0;i<i1;i++) amax=Math.max(amax,ACC[i]);
     const X=i=>(toAxis(P.side,t[i])-x0)/winS*W, Yg=v=>H/2-v/gmax*(H/2-4*r), Ya=v=>H-3*r-v/amax*(H-8*r);
     // stance shading (IMU IC -> next TO)
     ctx.fillStyle=C.stance;
@@ -499,10 +957,10 @@ function drawFoot(P){
     const line=(Y,arr,color)=>{ ctx.strokeStyle=color; ctx.lineWidth=1.3*r; ctx.beginPath(); let pen=false;
       const step=Math.max(1,Math.floor((i1-i0)/(2*W)));
       for(let i=i0;i<i1;i+=step){ const x=X(i), y=Y(arr[i]); if(!pen){ ctx.moveTo(x,y); pen=true; } else ctx.lineTo(x,y); } ctx.stroke(); };
-    line(Ya,A.a,C.acc); line(Yg,A.main,C.gyro);
+    line(Ya,ACC,C.acc); line(Yg,MAIN,C.gyro);
     ctx.fillStyle=C.dim; ctx.font=(10*r)+"px "+CSS.getPropertyValue("--f-mono"); ctx.fillText("±"+gmax.toFixed(0)+" °/s",3*r,11*r); ctx.fillText(amax.toFixed(0)+" g",W-28*r,11*r);
     vlines(ctx,W,H,r);
-    const k=Math.min(R.N-1,lower(t,tA(podT))); P.v1.textContent="gyro "+A.main[k].toFixed(0)+" °/s · |a| "+A.a[k].toFixed(2)+" g";
+    const k=Math.min(R.N-1,lower(t,tA(podT))); P.v1.textContent="gyro "+MAIN[k].toFixed(0)+" °/s · |a| "+ACC[k].toFixed(2)+" g";
   }
   // pressure
   { const cv=P.fsr, [W,H,r]=sizeCv(cv), ctx=cv.getContext("2d"); ctx.clearRect(0,0,W,H);
@@ -518,8 +976,45 @@ function drawFoot(P){
     vlines(ctx,W,H,r);
     const k=Math.min(R.N-1,lower(t,tA(podT))); P.v2.textContent=R.f[k]===0xFFFF?"–":String(R.f[k]);
   }
+  // foot pitch (IMU, ZUPT segments) + the video foot angle (offset to the IMU, see compareAngles)
+  { const cv=P.ang, [W,H,r]=sizeCv(cv), ctx=cv.getContext("2d"); ctx.clearRect(0,0,W,H);
+    const PT=F.X.pitch, X=i=>(toAxis(P.side,t[i])-x0)/winS*W;
+    const cmp=P.cmp, va=cmp&&cmp.va?cmp.va.filter(v=>v.axis>=x0&&v.axis<=x1):[], voff=cmp&&cmp.off!==undefined?cmp.off:0;
+    let amax=30; for(let i=i0;i<i1;i++) if(Number.isFinite(PT[i])) amax=Math.max(amax,Math.abs(PT[i])); for(const v of va) amax=Math.max(amax,Math.abs(v.deg-voff));
+    amax=Math.ceil(amax/10)*10; const Y=v=>H/2-v/amax*(H/2-4*r);
+    ctx.strokeStyle=C.grid; ctx.lineWidth=1; ctx.beginPath(); ctx.moveTo(0,H/2); ctx.lineTo(W,H/2); ctx.stroke();
+    ctx.strokeStyle=C.pitch; ctx.lineWidth=1.4*r; ctx.beginPath(); let pen=false; const step=Math.max(1,Math.floor((i1-i0)/(2*W)));
+    for(let i=i0;i<i1;i+=step){ const v=PT[i]; if(!Number.isFinite(v)){ pen=false; continue; } const x=X(i), y=Y(v); if(!pen){ ctx.moveTo(x,y); pen=true; } else ctx.lineTo(x,y); }
+    ctx.stroke();
+    if(va.length){ ctx.strokeStyle=C.vang; ctx.setLineDash([2*r,2*r]); ctx.lineWidth=1.6*r; ctx.beginPath(); let lf=null;
+      for(const v of va){ const x=(v.axis-x0)/winS*W, y=Y(v.deg-voff); if(lf===null||v.f!==lf+1) ctx.moveTo(x,y); else ctx.lineTo(x,y); lf=v.f; } ctx.stroke(); ctx.setLineDash([]); }
+    ctx.fillStyle=C.dim; ctx.font=(10*r)+"px "+CSS.getPropertyValue("--f-mono"); ctx.fillText("±"+amax+"°",3*r,11*r);
+    vlines(ctx,W,H,r);
+    const k=Math.min(R.N-1,lower(t,tA(podT))); P.v3.textContent=Number.isFinite(PT[k])?(PT[k]>=0?"+":"")+PT[k].toFixed(1)+"°":"– (outside gait strides)";
+  }
 }
 window.addEventListener("resize",redraw);
+
+/* ---- video overlay: tracked points, trails, heel-toe line and its angle ---- */
+function drawOverlay(){
+  const cv=$("ovl"), [W,H,r]=sizeCv(cv), ctx=cv.getContext("2d"); ctx.clearRect(0,0,W,H);
+  if(curVid<0||!vid.videoWidth) return;
+  const f=frameOf(vid.currentTime), T=tracks(), trail=$("trail").checked;
+  T.forEach((tr,i)=>{
+    if(trail){ ctx.strokeStyle=tr.color; ctx.globalAlpha=.55; ctx.lineWidth=1.5*r; ctx.beginPath(); let pen=false;
+      for(let k=f-40;k<=f;k++){ const p=tr.pts.get(k); if(!p){ pen=false; continue; } if(!pen){ ctx.moveTo(p.x*W,p.y*H); pen=true; } else ctx.lineTo(p.x*W,p.y*H); }
+      ctx.stroke(); ctx.globalAlpha=1; }
+    const p=tr.pts.get(f); if(!p) return;
+    ctx.strokeStyle=tr.color; ctx.lineWidth=(i===curTrk?2.5:1.5)*r; ctx.beginPath(); ctx.arc(p.x*W,p.y*H,(i===curTrk?9:6)*r,0,2*Math.PI); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(p.x*W-3*r,p.y*H); ctx.lineTo(p.x*W+3*r,p.y*H); ctx.moveTo(p.x*W,p.y*H-3*r); ctx.lineTo(p.x*W,p.y*H+3*r); ctx.stroke();
+    ctx.fillStyle=tr.color; ctx.font=(11*r)+"px "+CSS.getPropertyValue("--f-mono"); ctx.fillText(tr.name+(p.man?"":" "+p.s.toFixed(2)),p.x*W+11*r,p.y*H-6*r);
+  });
+  for(const side of ["L","R"]){ const h=T.find(t=>t.side===side&&t.part==="heel"), o=T.find(t=>t.side===side&&t.part==="toe");
+    const ph=h&&h.pts.get(f), po=o&&o.pts.get(f); if(!ph||!po) continue;
+    ctx.strokeStyle=side==="L"?C.L:C.R; ctx.lineWidth=2.5*r; ctx.beginPath(); ctx.moveTo(ph.x*W,ph.y*H); ctx.lineTo(po.x*W,po.y*H); ctx.stroke();
+    const dx=(po.x-ph.x)*vid.videoWidth, dy=(po.y-ph.y)*vid.videoHeight, a=Math.atan2(-dy,Math.abs(dx))/DEG;
+    ctx.fillStyle=ctx.strokeStyle; ctx.font="bold "+(12*r)+"px "+CSS.getPropertyValue("--f-mono"); ctx.fillText((a>=0?"+":"")+a.toFixed(1)+"°",(ph.x+po.x)/2*W+6*r,(ph.y+po.y)/2*H+16*r); }
+}
 
 /* ---- tables and CSV ---- */
 function summary(){
@@ -530,15 +1025,287 @@ function summary(){
       const rs=A.rows.filter(r=>r.bout===b.id), sc=A.scores.find(s=>s.bout===b.id);
       h+='<tr><td>'+WORD[side]+'</td><td>'+b.id+' '+b.type+'</td><td>'+f(b.t0,1)+'–'+f(b.t1,1)+'</td><td>'+rs.length+'</td><td>'+f(median(rs.map(r=>r.stride_ms)))+'</td><td>'+f(median(rs.map(r=>r.stance_pct)))+'</td><td>'+f(median(rs.map(r=>r.cadence_spm)))+'</td>'
         +'<td>'+sc.fsr_to+' / '+sc.imu_to+' / '+sc.found+' / '+sc.missed+' / '+sc.extra+'</td><td>'+(sc.found?pm(sc.to_err_mean_ms)+" ± "+f(sc.to_err_sd_ms):"–")+'</td></tr>'; } }
-  $("sumTbl").innerHTML=h+'</table><p class="what">Bouts: gait = at least 4 regular strides; turning = strides that turn more than 45° about gravity; still and other bouts have no strides. Strike type needs a heel sensor (none on these pods).</p>';
+  $("sumTbl").innerHTML=h+'</table><p class="what">Bouts: gait = at least 4 regular strides; turning = strides that turn more than 45° about gravity; still and other bouts have no strides. The strides CSV keeps GAITSEG\'s columns ("strike" there is n/a); the foot strike type from the IMU foot angle is in the report and the stride metrics CSV.</p>';
 }
 function download(name,text){ const a=document.createElement("a"); a.href=URL.createObjectURL(new Blob([text],{type:"text/csv"})); a.download=name; document.body.appendChild(a); a.click(); setTimeout(()=>{ URL.revokeObjectURL(a.href); a.remove(); },1000); }
 function csv(rows,cols){ return cols.join(",")+"\n"+rows.map(r=>cols.map(c=>{ const v=r[c]; return v===null||v===undefined||v===""?"":typeof v==="number"?(Number.isInteger(v)?String(v):v.toFixed(4)):String(v); }).join(",")).join("\n")+"\n"; }
 const SCOLS=["side","bout","bout_type","ic_s","to_s","ic_sample","to_sample","stance_ms","swing_ms","stride_ms","stance_pct","cadence_spm","strike","impact_g","swing_gyro_peak_dps","turn_deg","fsr_to_s","to_err_ms"];
 $("csvS").onclick=()=>{ const rows=[]; for(const s of ["L","R"]) if(feet[s]) rows.push(...feet[s].A.rows); if(!rows.length){ note("No strides yet.","warn"); return; } download("kine_strides.csv",csv(rows,SCOLS)); };
 $("csvB").onclick=()=>{ const rows=[]; for(const s of ["L","R"]) if(feet[s]) rows.push(...feet[s].A.bouts.map(b=>({side:s,id:b.id,type:b.type,t0:b.t0,t1:b.t1}))); download("kine_bouts.csv",csv(rows,["side","id","type","t0","t1"])); };
-$("csvL").onclick=()=>{ const rs=labelRows(); if(!rs.length){ note("No labels yet.","warn"); return; } download("kine_labels.csv",csv(rs,["side","kind","video_s","pod_s","imu_err_ms","fsr_err_ms"])); };
-layout();
+$("csvL").onclick=()=>{ const rs=labelRows(); if(!rs.length){ note("No labels yet.","warn"); return; } download("kine_labels.csv",csv(rs,["recording","video","side","kind","video_s","pod_s","imu_err_ms","fsr_err_ms"])); };
+
+/* ======================= REPORT (automatic, rebuilt whenever the data or the sync change) =======================
+   strideTable(): every stride of a foot with GAITSEG's columns + the ANALYSIS extras + the two-feet
+   columns + the running model. buildReport(): per-activity statistics, symmetry, coordination,
+   bouts, overview and data-quality checks; the render functions only display that object, which
+   is also what "Export report JSON" writes. */
+const MDEF={   // key: [name, unit, decimals, asymmetry kind: si = symmetry index, bal = SI + balance, diff = L - R in units]
+  cadence_spm:["Cadence","steps/min",1,"si"], stride_ms:["Stride time","ms",0,"si"], gct_ms:["Contact time (stance)","ms",0,"bal"],
+  stance_pct:["Stance","% cycle",1,"si"], swing_ms:["Swing time","ms",0,"si"], step_ms:["Step time (this IC → other IC)","ms",0,"bal"],
+  ds_pct:["Double support","% cycle",1,"si"], flight_ms:["Flight time (after this foot's push-off)","ms",0,"bal"], duty_pct:["Duty factor","% stride",1,"si"],
+  stride_length_m:["Stride length","m",2,"si"], step_length_m:["Step length","m",2,"bal"], speed_mps:["Speed","m/s",2,"si"],
+  max_height_cm:["Max foot height (swing)","cm",1,"si"], swing_peak_speed_mps:["Peak foot speed (swing)","m/s",2,"si"],
+  vo_cm:["Vertical oscillation","cm",1,"si"], vratio_pct:["Vertical ratio","%",1,"si"], fmax_bw:["Peak vertical force","BW",2,"si"], kvert_nmkg:["Vertical stiffness","N/m/kg",0,"si"],
+  strike_angle_deg:["Foot strike angle","°",1,"diff"], pitch_to_deg:["Pitch at toe-off","°",1,"diff"], pitch_rom_deg:["Pitch range","°",1,"diff"],
+  eversion_ic_deg:["Eversion at contact","°",1,"diff"], pronation_exc_deg:["Pronation excursion","°",1,"diff"], pronation_vel_dps:["Max pronation velocity","°/s",0,"si"],
+  pronation_time_pct:["Time to max pronation","% contact",0,"si"], swing_gyro_peak_dps:["Peak swing angular velocity","°/s",0,"si"],
+  impact_g:["Impact","g",2,"bal"], braking_g:["Braking (foot)","g",2,"bal"]
+};
+const LAYOUT={
+  walking:[["Temporal","cadence_spm","stride_ms","gct_ms","stance_pct","swing_ms","step_ms","ds_pct"],
+    ["Spatial (IMU, ZUPT)","stride_length_m","step_length_m","speed_mps","max_height_cm","swing_peak_speed_mps"],
+    ["Foot kinematics","strike_angle_deg","pitch_to_deg","pitch_rom_deg","eversion_ic_deg","pronation_exc_deg","pronation_vel_dps","swing_gyro_peak_dps"],
+    ["Loading","impact_g","braking_g"]],
+  running:[["Temporal","cadence_spm","gct_ms","flight_ms","duty_pct","step_ms"],
+    ["Spatial (IMU, ZUPT)","stride_length_m","step_length_m","speed_mps","max_height_cm","swing_peak_speed_mps"],
+    ["Spring-mass model (estimates)","vo_cm","vratio_pct","fmax_bw","kvert_nmkg"],
+    ["Foot kinematics","strike_angle_deg","pitch_to_deg","eversion_ic_deg","pronation_exc_deg","pronation_vel_dps","pronation_time_pct"],
+    ["Loading","impact_g","braking_g"]]};
+const SI_FLAG=10, DIFF_FLAG=5;
+const isNum=v=>v!==null && v!==undefined && v!=="" && Number.isFinite(+v);
+function stat(v){ v=num(v); if(!v.length) return null; const m=mean(v), s=sd(v);
+  return {n:v.length, mean:m, sd:s, med:median(v), cv:s!==null&&Math.abs(m)>1e-9?100*s/Math.abs(m):null}; }
+const paceOf=v=>isNum(v)&&v>0.3?1000/v/60:null;                       // min per km
+const fmtPace=p=>p===null?"–":Math.floor(p)+":"+String(Math.round((p%1)*60)).padStart(2,"0")+" /km";
+const fmtDur=s=>s===null||!isFinite(s)?"–":s>=3600?Math.floor(s/3600)+" h "+String(Math.floor(s%3600/60)).padStart(2,"0")+" min":Math.floor(s/60)+":"+String(Math.round(s%60)).padStart(2,"0");
+
+function strideTable(rec,s){
+  const F=rec[s]; if(!F) return [];
+  const bi=bilateral(rec,s,s==="L"?"R":"L");
+  return F.A.rows.map((a,k)=>{ const r=Object.assign({}, a, F.X.rows[k], bi[k]||{}); r.side=s; r.t_axis=toAxis(s,a.ic_s,rec);
+    const T=a.stride_ms/1000, stepS=isNum(r.step_ms)?r.step_ms/1000:T/2;
+    r.step_length_m=isNum(r.speed_mps)?r.speed_mps*stepS:null; r.flight_src=null;
+    if(r.activity==="running"){
+      if(!isNum(r.flight_ms)){ r.flight_ms=Math.max(0,1000*(T/2-r.gct_ms/1000)); r.flight_src="estimated"; } else r.flight_src="measured";
+      const sm=springMass(r.gct_ms/1000,r.flight_ms/1000);
+      r.vo_cm=sm?100*sm.vo_m:null; r.fmax_bw=sm?sm.fmax_bw:null; r.kvert_nmkg=sm?sm.kvert_nmkg:null; r.vratio_pct=sm&&isNum(r.step_length_m)&&r.step_length_m>0?100*sm.vo_m/r.step_length_m:null;
+    } else { r.flight_ms=null; r.vo_cm=r.fmax_bw=r.kvert_nmkg=r.vratio_pct=null; }
+    return r; });
+}
+
+function buildReport(rec){
+  const sides=["L","R"].filter(s=>rec[s]); if(!sides.length) return null;
+  const ST={L:strideTable(rec,"L"), R:strideTable(rec,"R")};
+  const G=(s,act)=>ST[s].filter(r=>r.bout_type==="gait"&&r.activity===act);
+  const out={recording:rec.key, files:Object.fromEntries(sides.map(s=>[s,rec[s].name])), offR:rec.offR, activities:{}, strides:ST};
+  // per activity
+  for(const act of ["walking","running"]){
+    const n=Object.fromEntries(sides.map(s=>[s,G(s,act).length])); if(!sides.some(s=>n[s])) continue;
+    const m={}; for(const k in MDEF) m[k]=Object.fromEntries(["L","R"].map(s=>[s,rec[s]?stat(G(s,act).map(r=>r[k])):null]));
+    const strikes={}; for(const s of sides){ const c={rearfoot:0,midfoot:0,forefoot:0}; let k=0; for(const r of G(s,act)) if(r.strike){ c[r.strike]++; k++; }
+      strikes[s]=k?{n:k, rearfoot:100*c.rearfoot/k, midfoot:100*c.midfoot/k, forefoot:100*c.forefoot/k}:null; }
+    let pci=null; const ph=rec.L&&rec.R?num(G("L",act).map(r=>r.phase_deg)):[];
+    if(ph.length>=5){ const cv=100*sd(ph)/mean(ph), pabs=100*mean(ph.map(p=>Math.abs(p-180)))/180; pci={pci:cv+pabs, phase_cv:cv, phase_abs_err:pabs, phase_mean:mean(ph), n:ph.length}; }
+    const dfa=Object.fromEntries(sides.map(s=>[s,dfaAlpha(G(s,act).map(r=>r.stride_ms))]));
+    const fl=sides.flatMap(s=>G(s,act)).map(r=>r.flight_src).filter(Boolean);
+    out.activities[act]={n, m, strikes, pci, dfa, flight_measured_pct:fl.length?100*fl.filter(x=>x==="measured").length/fl.length:null};
+  }
+  // bouts, from the foot with more strides (one foot's strides cover the whole distance)
+  const ref=sides.slice().sort((a,b)=>ST[b].length-ST[a].length)[0]; out.ref=ref;
+  out.bouts=rec[ref].A.bouts.map(b=>{ const rs=ST[ref].filter(r=>r.bout===b.id), run=rs.filter(r=>r.activity==="running").length;
+    const activity=b.type==="still"||b.type==="other"?b.type:(run>rs.length/2?"running":"walking")+(b.type==="turning"?", turning":"");
+    const sp=num(rs.map(r=>r.speed_mps));
+    return {id:b.id, type:b.type, activity, t0:toAxis(ref,b.t0,rec), t1:toAxis(ref,b.t1,rec), duration_s:b.t1-b.t0, strides:rs.length,
+      distance_m:rs.length?num(rs.map(r=>r.stride_length_m)).reduce((x,y)=>x+y,0):null, speed_mps:sp.length?median(sp):null,
+      cadence_spm:rs.length?median(rs.map(r=>r.cadence_spm)):null}; });
+  // overview
+  const dur=Math.max(...sides.map(s=>rec[s].R.t[rec[s].R.N-1]));
+  const timeOf=a=>out.bouts.filter(b=>b.activity.startsWith(a)).reduce((x,b)=>x+b.duration_s,0);
+  const contacts=sides.length===2?ST.L.length+ST.R.length:2*ST[ref].length;
+  const A_=out.activities;
+  const balance=act=>{ const a=A_[act]; if(!a||!a.m.gct_ms.L||!a.m.gct_ms.R) return null; return 100*a.m.gct_ms.L.mean/(a.m.gct_ms.L.mean+a.m.gct_ms.R.mean); };
+  const domStrike=act=>{ const a=A_[act]; if(!a) return null; const tot={rearfoot:0,midfoot:0,forefoot:0}; let k=0;
+    for(const s of sides) if(a.strikes[s]){ for(const t in tot) tot[t]+=a.strikes[s][t]*a.strikes[s].n; k+=a.strikes[s].n; }
+    if(!k) return null; const best=Object.keys(tot).sort((x,y)=>tot[y]-tot[x])[0]; return {type:best, pct:tot[best]/k}; };
+  const mm=(act,k)=>{ const a=A_[act]; if(!a) return null; const v=sides.map(s=>a.m[k][s]).filter(Boolean); return v.length?mean(v.map(x=>x.mean)):null; };
+  out.overview={duration_s:dur, distance_m:ST[ref].length?num(ST[ref].map(r=>r.stride_length_m)).reduce((x,y)=>x+y,0):null, foot_contacts:contacts,
+    walking:{time_s:timeOf("walking"), speed_mps:mm("walking","speed_mps"), cadence_spm:mm("walking","cadence_spm"), gct_balance_pct_left:balance("walking"), strike:domStrike("walking")},
+    running:{time_s:timeOf("running"), speed_mps:mm("running","speed_mps"), pace_min_km:paceOf(mm("running","speed_mps")), cadence_spm:mm("running","cadence_spm"),
+      gct_ms:mm("running","gct_ms"), vo_cm:mm("running","vo_cm"), gct_balance_pct_left:balance("running"), strike:domStrike("running")}};
+  out.qc=qualityChecks(rec,ST,sides,out);
+  return out;
+}
+
+/* automatic data-quality checks: [level ok | warn | bad, text] */
+function qualityChecks(rec,ST,sides,out){
+  const qc=[];
+  for(const s of sides){ const F=rec[s], H=F.R.H; qc.push(["ok",WORD[s][0].toUpperCase()+WORD[s].slice(1)+": "+F.name+", firmware "+(H.fw||"?")+", "+H.odr.toFixed(1)+" Hz, "+fmtDur(F.R.t[F.R.N-1])+", "+F.R.N+" samples."]); }
+  if(sides.length<2) qc.push(["warn","Only the "+WORD[sides[0]]+" foot is open: no left/right comparison, step times, double support or coordination; running flight time is estimated from one foot."]);
+  else {
+    const ev=s=>rec[s].R.events.some(e=>e.code===40);
+    qc.push(ev("L")&&ev("R")?["ok","Feet lined up by the shared start command"+(rec.offR?", nudged by "+rec.offR+" s":"")+"."]
+      :["warn","No shared start event in "+["L","R"].filter(s=>!ev(s)).map(s=>WORD[s]).join(" and ")+": the feet are lined up at the file starts, so step, flight, double support and coordination may be off."]);
+    const ph=num(ST.L.filter(r=>r.bout_type==="gait").map(r=>r.phase_deg)), gl=ST.L.filter(r=>r.bout_type==="gait").length;
+    if(!gl) {}
+    else if(ph.length<0.5*gl) qc.push(["warn","Only "+ph.length+" of "+gl+" left strides found a right step at 20–80 % of the stride: the feet may be out of sync (Right − left)."]);
+    else { const m=median(ph); qc.push(Math.abs(m-180)<20?["ok","Left/right phase "+m.toFixed(0)+"° (expected ≈ 180°): the feet are in sync."]:["warn","Left/right phase "+m.toFixed(0)+"° (expected ≈ 180° in symmetric gait): check the Right − left offset, or a real asymmetry."]); }
+  }
+  const all=sides.flatMap(s=>ST[s].filter(r=>r.bout_type==="gait"));
+  const vd=num(all.map(r=>r.vel_drift_mps));
+  if(vd.length){ const md=median(vd), hi=100*vd.filter(v=>v>0.5).length/vd.length;
+    qc.push(md<0.3&&hi<20?["ok","Stride integration (ZUPT): median velocity drift "+md.toFixed(2)+" m/s, "+hi.toFixed(0)+" % of strides above 0.5 m/s."]
+      :["warn","Stride integration (ZUPT): median velocity drift "+md.toFixed(2)+" m/s, "+hi.toFixed(0)+" % of strides above 0.5 m/s: spatial metrics less reliable (loose pod, or contact not still)."]); }
+  const pd=num(all.map(r=>Math.max(Math.abs(r.pitch_drift_deg||0),Math.abs(r.roll_drift_deg||0))));
+  if(pd.length){ const md=median(pd); qc.push(md<5?["ok","Angle drift over a stride: median "+md.toFixed(1)+"°."]:["warn","Angle drift over a stride: median "+md.toFixed(1)+"°: foot angles less reliable."]); }
+  for(const s of sides){ const sc=rec[s].A.scores.filter(x=>x.type==="gait"), f=sc.reduce((a,x)=>a+x.fsr_to,0), k=sc.reduce((a,x)=>a+x.found,0);
+    if(!sc.length) continue;
+    if(!f){ qc.push(["warn",WORD[s]+" toe sensor: no push-offs found, so toe-offs come from the IMU only (not cross-checked)."]); continue; }
+    const err=num(sc.map(x=>x.to_err_mean_ms)), me=err.length?mean(err):null, pct=100*k/f;
+    qc.push(pct>=80&&me!==null&&Math.abs(me)<30?["ok",WORD[s]+" toe-off: IMU and toe sensor agree on "+pct.toFixed(0)+" % of push-offs, IMU − sensor "+(me>=0?"+":"")+me.toFixed(0)+" ms."]
+      :["warn",WORD[s]+" toe-off: IMU and toe sensor agree on "+pct.toFixed(0)+" % of push-offs"+(me!==null?", IMU − sensor "+(me>=0?"+":"")+me.toFixed(0)+" ms":"")+": check the events on the plots."]); }
+  for(const act in out.activities){ const n=out.activities[act].n, few=sides.filter(s=>n[s]<10);
+    if(few.length) qc.push(["warn",act[0].toUpperCase()+act.slice(1)+": "+few.map(s=>n[s]+" "+WORD[s]).join(", ")+" strides in gait bouts; below 10 the statistics are rough."]); }
+  if(!Object.keys(out.activities).length) qc.push(["bad","No gait bouts (at least 4 regular strides) were found: no metrics."]);
+  const v=curVid>=0?videos[curVid]:null;
+  if(v&&v.rec===rec.key) qc.push(v.sync?["ok","Video "+v.name+" lined up: "+v.sync+"."]:["warn","Video "+v.name+" is not lined up with the pods yet (no LED flash found)."]);
+  return qc;
+}
+
+/* ---- render ---- */
+let REP=null;
+const esc=s=>String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;");
+const fx=(v,d)=>isNum(v)?(+v).toFixed(d):"–";
+function report(){
+  REP=buildReport(feet);
+  for(const P of panels) P.cmp=compareAngles(P.side);
+  if(!REP){ $("repTitle").textContent=""; $("kpis").innerHTML=""; $("qc").innerHTML='<li class="warn">Open recordings to get the report.</li>';
+    for(const id of ["actRep","coordTbl","boutTbl","cmpTbl"]) $(id).innerHTML=""; drawReportCharts(); return; }
+  $("repTitle").textContent="· "+REP.recording;
+  renderKpis(); $("qc").innerHTML=REP.qc.map(([l,t])=>'<li class="'+l+'">'+esc(t)+'</li>').join("");
+  renderActivities(); renderCoord(); renderBouts(); renderCompare();
+  const acts=Object.keys(REP.activities); if(acts.length && !acts.includes($("cycAct").value)) $("cycAct").value=acts[0];
+  drawReportCharts(); redraw();
+}
+function renderKpis(){
+  const O=REP.overview, W=O.walking, R=O.running, tile=(k,v,s)=>'<div class="kpi"><div class="k">'+k+'</div><div class="v">'+v+'</div><div class="s">'+(s||"")+'</div></div>';
+  const bal=b=>b===null?"–":b.toFixed(1)+" / "+(100-b).toFixed(1);
+  let h=tile("Recording",fmtDur(O.duration_s),O.foot_contacts+" foot contacts")+tile("Distance (IMU)",O.distance_m!==null?(O.distance_m>=1000?(O.distance_m/1000).toFixed(2)+" km":O.distance_m.toFixed(0)+" m"):"–","strides of the "+WORD[REP.ref]+" foot");
+  if(REP.activities.walking) h+=tile("Walking",fmtDur(W.time_s),fx(W.speed_mps,2)+" m/s · "+fx(W.cadence_spm,0)+" steps/min");
+  if(REP.activities.running) h+=tile("Running",fmtDur(R.time_s),fmtPace(R.pace_min_km)+" · "+fx(R.cadence_spm,0)+" steps/min")
+    +tile("Contact time",fx(R.gct_ms,0)+" ms","balance L / R "+bal(R.gct_balance_pct_left)+" %")+tile("Vertical oscillation",fx(R.vo_cm,1)+" cm","spring-mass estimate");
+  else if(REP.activities.walking) h+=tile("Stance balance",bal(W.gct_balance_pct_left),"% of contact time, L / R");
+  const st=(REP.activities.running?R:W).strike; if(st) h+=tile("Foot strike",st.type,st.pct.toFixed(0)+" % of contacts"+(REP.activities.running?" (running)":""));
+  $("kpis").innerHTML=h;
+}
+function renderActivities(){
+  let h="";
+  for(const act of ["walking","running"]){ const a=REP.activities[act]; if(!a) continue;
+    h+='<h3>'+act[0].toUpperCase()+act.slice(1)+' <span class="tc">— strides: '+["L","R"].filter(s=>a.n[s]!==undefined).map(s=>WORD[s]+" "+a.n[s]).join(", ")+'</span></h3>';
+    h+='<div class="tbl"><table><tr><th>metric</th><th>unit</th><th>left mean ± SD</th><th>right mean ± SD</th><th>asymmetry</th><th>balance L / R %</th><th>CV % L / R</th></tr>';
+    for(const grp of LAYOUT[act]){ h+='<tr class="grp"><td colspan="7">'+grp[0]+'</td></tr>';
+      for(const k of grp.slice(1)){ const [name,unit,d,kind]=MDEF[k], L=a.m[k].L, R=a.m[k].R; if(!L&&!R) continue;
+        const ms=x=>x?x.mean.toFixed(d)+(x.sd!==null?" ± "+x.sd.toFixed(d):""):"–";
+        let asym="–", flag=false, bal="–";
+        if(L&&R){ if(kind==="diff"){ const dd=L.mean-R.mean; asym=(dd>=0?"+":"")+dd.toFixed(1)+"°"; flag=Math.abs(dd)>DIFF_FLAG; }
+          else if(Math.abs(L.mean+R.mean)>1e-9){ const si=100*(L.mean-R.mean)/(0.5*(L.mean+R.mean)); asym="SI "+(si>=0?"+":"")+si.toFixed(1)+" %"; flag=Math.abs(si)>SI_FLAG; }
+          if(kind==="bal"&&L.mean+R.mean>0) bal=(100*L.mean/(L.mean+R.mean)).toFixed(1)+" / "+(100*R.mean/(L.mean+R.mean)).toFixed(1); }
+        const cv=x=>x&&x.cv!==null&&kind!=="diff"?x.cv.toFixed(1):"–";
+        h+='<tr><td>'+name+'</td><td>'+unit+'</td><td>'+ms(L)+'</td><td>'+ms(R)+'</td><td'+(flag?' class="flag"':'')+'>'+asym+'</td><td>'+bal+'</td><td>'+cv(L)+" / "+cv(R)+'</td></tr>'; }
+      if(grp[0]==="Foot kinematics"){ const sk=s=>{ const x=a.strikes[s]; return x?"RF "+x.rearfoot.toFixed(0)+" · MF "+x.midfoot.toFixed(0)+" · FF "+x.forefoot.toFixed(0)+" %":"–"; };
+        h+='<tr><td>Foot strike pattern</td><td>% contacts</td><td>'+sk("L")+'</td><td>'+sk("R")+'</td><td>–</td><td>–</td><td>–</td></tr>'; } }
+    h+='</table></div>';
+    if(act==="running"&&a.flight_measured_pct!==null) h+='<p class="what">Flight time measured between the feet on '+a.flight_measured_pct.toFixed(0)+' % of strides, estimated (stride/2 − contact) on the rest.'+(act==="running"?" Pace from the mean speed: "+fmtPace(REP.overview.running.pace_min_km)+".":"")+'</p>';
+  }
+  $("actRep").innerHTML=h||'<p class="what">No gait bouts.</p>';
+}
+function renderCoord(){
+  let h='<table><tr><th>activity</th><th>PCI %</th><th>phase mean (°)</th><th>phase CV %</th><th>stride-time CV % L / R</th><th>DFA α L / R</th></tr>';
+  for(const act in REP.activities){ const a=REP.activities[act], p=a.pci, cv=s=>a.m.stride_ms[s]&&a.m.stride_ms[s].cv!==null?a.m.stride_ms[s].cv.toFixed(1):"–", df=s=>isNum(a.dfa[s])?a.dfa[s].toFixed(2):"–";
+    h+='<tr><td>'+act+'</td><td'+(p&&p.pci>6?' class="flag"':'')+'>'+(p?p.pci.toFixed(1):"–")+'</td><td>'+(p?p.phase_mean.toFixed(1):"–")+'</td><td>'+(p?p.phase_cv.toFixed(1):"–")+'</td><td>'+cv("L")+" / "+cv("R")+'</td><td>'+df("L")+" / "+df("R")+'</td></tr>'; }
+  $("coordTbl").innerHTML=h+'</table><p class="what">PCI needs both feet in sync; DFA α needs at least 64 strides of one activity.</p>';
+}
+function renderBouts(){
+  let h='<table><tr><th>bout</th><th>activity</th><th>time (s)</th><th>duration</th><th>strides</th><th>distance (m)</th><th>speed (m/s)</th><th>pace</th><th>cadence</th></tr>';
+  for(const b of REP.bouts){ if(b.type==="other"&&b.duration_s<2) continue;
+    h+='<tr><td>'+b.id+'</td><td>'+b.activity+'</td><td>'+b.t0.toFixed(1)+'–'+b.t1.toFixed(1)+'</td><td>'+fmtDur(b.duration_s)+'</td><td>'+(b.strides||"–")+'</td><td>'+fx(b.distance_m,1)+'</td><td>'+fx(b.speed_mps,2)+'</td><td>'+(b.activity.startsWith("running")?fmtPace(paceOf(b.speed_mps)):"–")+'</td><td>'+fx(b.cadence_spm,0)+'</td></tr>'; }
+  $("boutTbl").innerHTML=h+'</table><p class="what">Bouts of the '+WORD[REP.ref]+' foot (more strides); times on the shared axis.</p>';
+}
+function renderCompare(){
+  const rowsC=["L","R"].map(s=>({s, c:compareAngles(s)})).filter(x=>x.c); let c="";
+  if(rowsC.length){ c='<table><tr><th>foot</th><th>video foot angle vs IMU pitch</th><th>frames</th><th>offset (°)</th><th>RMSE (°)</th><th>r</th></tr>';
+    for(const {s,c:x} of rowsC) c+='<tr><td>'+WORD[s]+'</td><td>heel → toe track, '+(curVid>=0?esc(videos[curVid].name):"")+'</td><td>'+x.n+'</td><td>'+fx(x.off,1)+'</td><td>'+fx(x.rmse,1)+'</td><td>'+fx(x.r,3)+'</td></tr>';
+    c+='</table><p class="what">Only frames inside IMU gait strides count. Offset = median(video − IMU): the marker line is not the sensor axis. RMSE after removing it. Needs the video lined up and a side-on camera.</p>'; }
+  $("cmpTbl").innerHTML=c;
+}
+
+/* ---- report charts ---- */
+const ACTCOL={walking:"rgba(84,222,147,.75)", running:"rgba(78,168,255,.8)", still:"rgba(140,153,171,.45)", other:"rgba(95,107,124,.3)"};
+function drawReportCharts(){ drawTimeline(); drawTrend(); drawCycle(); }
+function emptyMsg(ctx,W,H,r,s){ ctx.fillStyle=C.dim; ctx.font=(12*r)+"px "+CSS.getPropertyValue("--f-body"); ctx.fillText(s,10*r,H/2); }
+function drawTimeline(){
+  const cv=$("timeline"), [W,H,r]=sizeCv(cv), ctx=cv.getContext("2d"); ctx.clearRect(0,0,W,H);
+  if(!REP){ emptyMsg(ctx,W,H,r,"No recording."); return; }
+  const T=REP.overview.duration_s||1, X=x=>x/T*W;
+  for(const b of REP.bouts){ ctx.fillStyle=ACTCOL[b.activity.split(",")[0]]||ACTCOL.other; ctx.fillRect(X(b.t0),4*r,Math.max(1,X(b.t1)-X(b.t0)),H-22*r); }
+  ctx.fillStyle=C.dim; ctx.font=(10*r)+"px "+CSS.getPropertyValue("--f-mono");
+  const step=T>600?120:T>120?30:T>30?10:5; for(let s=0;s<=T;s+=step) ctx.fillText(fmtDur(s),Math.min(W-30*r,X(s)+2*r),H-4*r);
+  let lx=W-250*r; for(const [k,c] of Object.entries(ACTCOL)){ ctx.fillStyle=c; ctx.fillRect(lx,H-14*r,9*r,9*r); ctx.fillStyle=C.dim; ctx.fillText(k,lx+12*r,H-6*r); lx+=62*r; }
+}
+function trendOptions(){ if($("trendSel").options.length) return;
+  $("trendSel").innerHTML=["speed_mps","cadence_spm","stride_length_m","gct_ms","flight_ms","vo_cm","stride_ms","strike_angle_deg","pronation_exc_deg","impact_g","braking_g","max_height_cm"]
+    .map(k=>'<option value="'+k+'">'+MDEF[k][0]+' ('+MDEF[k][1]+')</option>').join(""); }
+function drawTrend(){
+  trendOptions(); const cv=$("trend"), [W,H,r]=sizeCv(cv), ctx=cv.getContext("2d"); ctx.clearRect(0,0,W,H);
+  if(!REP){ emptyMsg(ctx,W,H,r,"No recording."); return; }
+  const k=$("trendSel").value, sets=["L","R"].map(s=>({s, p:REP.strides[s].filter(r=>r.bout_type!=="x"&&isNum(r[k])).map(r=>[r.t_axis,+r[k]])})).filter(x=>x.p.length);
+  if(!sets.length){ emptyMsg(ctx,W,H,r,"No strides with "+MDEF[k][0].toLowerCase()+"."); return; }
+  const all=sets.flatMap(x=>x.p); let lo=percentile(all.map(p=>p[1]),1), hi=percentile(all.map(p=>p[1]),99); // at least ±5 % of the typical value, so stride-to-stride noise is not blown up to the full height
+  const mid=median(all.map(p=>p[1])), span=Math.max(hi-lo,0.1*Math.abs(mid),1e-6); if(hi-lo<span){ lo=mid-span/2; hi=mid+span/2; } const pad=(hi-lo)*0.1; lo-=pad; hi+=pad;
+  const T=REP.overview.duration_s||1, padL=44*r, padB=16*r, X=x=>padL+x/T*(W-padL-6*r), Y=v=>6*r+(hi-v)/(hi-lo)*(H-padB-6*r);
+  ctx.font=(10*r)+"px "+CSS.getPropertyValue("--f-mono");
+  for(let i=0;i<=4;i++){ const v=lo+(hi-lo)*i/4; ctx.strokeStyle=C.grid; ctx.lineWidth=1; ctx.beginPath(); ctx.moveTo(padL,Y(v)); ctx.lineTo(W,Y(v)); ctx.stroke(); ctx.fillStyle=C.dim; ctx.fillText(v.toFixed(MDEF[k][2]),2*r,Y(v)+3*r); }
+  for(const b of REP.bouts){ if(b.type!=="gait"&&b.type!=="turning") continue; ctx.fillStyle=ACTCOL[b.activity.split(",")[0]]; ctx.globalAlpha=.15; ctx.fillRect(X(b.t0),6*r,X(b.t1)-X(b.t0),H-padB-6*r); ctx.globalAlpha=1; }
+  for(const {s,p} of sets){ const col=s==="L"?C.L:C.R; ctx.fillStyle=col; ctx.globalAlpha=.45;
+    for(const [x,y] of p){ ctx.beginPath(); ctx.arc(X(x),Y(Math.max(lo,Math.min(hi,y))),1.8*r,0,2*Math.PI); ctx.fill(); } ctx.globalAlpha=1;
+    ctx.strokeStyle=col; ctx.lineWidth=2*r; ctx.beginPath(); let pen=false;                          // rolling median of 7 strides, broken at gaps > 3 s
+    for(let i=0;i<p.length;i++){ const w=p.slice(Math.max(0,i-3),i+4).filter(q=>Math.abs(q[0]-p[i][0])<6).map(q=>q[1]), y=median(w);
+      if(pen && p[i][0]-p[i-1][0]>3) pen=false; if(!pen){ ctx.moveTo(X(p[i][0]),Y(y)); pen=true; } else ctx.lineTo(X(p[i][0]),Y(y)); } ctx.stroke(); }
+  ctx.fillStyle=C.dim; ctx.fillText(MDEF[k][1]+" · time (s): "+fmtDur(0)+" – "+fmtDur(T),padL+4*r,H-3*r);
+}
+function drawCycle(){
+  const cv=$("cyc"), [W,H,r]=sizeCv(cv), ctx=cv.getContext("2d"); ctx.clearRect(0,0,W,H);
+  const act=$("cycAct").value, vk=$("cycVar").value, padL=34*r, padB=16*r, pw=W-padL-6*r, ph=H-padB-6*r, sets=[];
+  for(const s of ["L","R"]){ const F=feet[s]; if(!F) continue; const cy=F.X.cyc.filter(c=>c.activity===act); if(cy.length) sets.push({s, cyc:cy}); }
+  $("cycN").textContent=sets.map(x=>WORD[x.s]+": "+x.cyc.length+" cycles").join(" · ");
+  if(!sets.length){ emptyMsg(ctx,W,H,r,"No complete "+act+" cycles."); return; }
+  const stats=sets.map(x=>{ const m=new Float64Array(101), d=new Float64Array(101);
+    for(let p=0;p<=100;p++){ const v=x.cyc.map(c=>c[vk][p]); m[p]=mean(v); d[p]=v.length>1?sd(v):0; }
+    return {s:x.s, m, d, to:mean(x.cyc.map(c=>c.toPct))}; });
+  let lo=-10, hi=10; for(const S of stats) for(let p=0;p<=100;p++){ lo=Math.min(lo,S.m[p]-S.d[p]); hi=Math.max(hi,S.m[p]+S.d[p]); }
+  const g=hi-lo>40?10:5; lo=Math.floor(lo/g)*g; hi=Math.ceil(hi/g)*g;
+  const X=p=>padL+p/100*pw, Y=v=>6*r+(hi-v)/(hi-lo)*ph;
+  ctx.font=(10*r)+"px "+CSS.getPropertyValue("--f-mono"); ctx.lineWidth=1;
+  for(let v=lo;v<=hi;v+=g){ ctx.strokeStyle=v===0?C.line:C.grid; ctx.beginPath(); ctx.moveTo(padL,Y(v)); ctx.lineTo(padL+pw,Y(v)); ctx.stroke(); ctx.fillStyle=C.dim; ctx.fillText(String(v),2*r,Y(v)+3*r); }
+  for(let p=0;p<=100;p+=20){ ctx.fillStyle=C.dim; ctx.fillText(p+"%",X(p)-8*r,H-3*r); }
+  for(const S of stats){ const colr=S.s==="L"?C.L:C.R;
+    ctx.fillStyle=colr; ctx.globalAlpha=.16; ctx.beginPath();
+    for(let p=0;p<=100;p++) ctx.lineTo(X(p),Y(S.m[p]+S.d[p])); for(let p=100;p>=0;p--) ctx.lineTo(X(p),Y(S.m[p]-S.d[p])); ctx.closePath(); ctx.fill(); ctx.globalAlpha=1;
+    ctx.strokeStyle=colr; ctx.lineWidth=2*r; ctx.beginPath(); for(let p=0;p<=100;p++) ctx.lineTo(X(p),Y(S.m[p])); ctx.stroke();
+    ctx.setLineDash([4*r,3*r]); ctx.lineWidth=1.2*r; ctx.beginPath(); ctx.moveTo(X(S.to),6*r); ctx.lineTo(X(S.to),6*r+ph); ctx.stroke(); ctx.setLineDash([]);
+    ctx.fillStyle=colr; ctx.fillText("TO "+S.to.toFixed(0)+"%",X(S.to)+3*r,(S.s==="L"?16:28)*r); }
+}
+$("trendSel").onchange=drawTrend; $("cycAct").onchange=drawCycle; $("cycVar").onchange=drawCycle;
+// print on paper colours, then back
+const PRINTC={text:"#111", dim:"#555", grid:"#e3e3e3", line:"#bbb"}; let savedC=null;
+window.addEventListener("beforeprint",()=>{ savedC=Object.assign({},C); Object.assign(C,PRINTC); $("methods").open=true; drawReportCharts(); });
+window.addEventListener("afterprint",()=>{ if(savedC) Object.assign(C,savedC); drawReportCharts(); });
+$("prt").onclick=()=>window.print();
+$("jsonR").onclick=()=>{ if(!REP){ note("No report yet.","warn"); return; }
+  const a=document.createElement("a"); a.href=URL.createObjectURL(new Blob([JSON.stringify({generator:"kine-viewer raw_label.html", ...REP},null,1)],{type:"application/json"}));
+  a.download="kine_report_"+String(REP.recording).replace(/[^\w.-]+/g,"_")+".json"; document.body.appendChild(a); a.click(); setTimeout(()=>{ URL.revokeObjectURL(a.href); a.remove(); },1000); };
+const MCOLS=["recording","side","bout","bout_type","activity","ic_s","t_axis","stride_ms","cadence_spm","gct_ms","duty_pct","step_ms","ds_pct","flight_ms","flight_src",
+  "stride_length_m","step_length_m","speed_mps","swing_peak_speed_mps","max_height_cm","dz_cm","vo_cm","vratio_pct","fmax_bw","kvert_nmkg",
+  "strike_angle_deg","strike","pitch_to_deg","pitch_rom_deg","eversion_ic_deg","pronation_exc_deg","pronation_vel_dps","pronation_time_pct",
+  "impact_g","braking_g","phase_deg","vel_drift_mps","pitch_drift_deg","roll_drift_deg"];
+$("csvM").onclick=()=>{ if(!REP){ note("No strides yet.","warn"); return; }
+  const rows=["L","R"].flatMap(s=>REP.strides[s].map(r=>Object.assign({recording:REP.recording},r)));
+  if(!rows.length){ note("No strides yet.","warn"); return; } download("kine_stride_metrics.csv",csv(rows,MCOLS)); };
+$("csvT").onclick=()=>{ const rows=[];
+  videos.forEach(v=>v.tracks.forEach(tr=>{ for(const [f,p] of [...tr.pts].sort((a,b)=>a[0]-b[0])){ const vt=(f+0.5)/v.fps;
+    rows.push({video:v.name, recording:v.rec, track:tr.name, frame:f, video_s:vt, axis_s:vt-v.offV, x_px:v.vw?p.x*v.vw:null, y_px:v.vh?p.y*v.vh:null, x_norm:p.x, y_norm:p.y, ncc:p.man?"":p.s, placed:p.man?"hand":"tracked"}); } }));
+  if(!rows.length){ note("No tracked points yet.","warn"); return; } download("kine_tracks.csv",csv(rows,["video","recording","track","frame","video_s","axis_s","x_norm","y_norm","x_px","y_px","ncc","placed"])); };
+window.addEventListener("resize",()=>drawReportCharts());
+lists(); layout(); trkList(); report();
 </script>
 </body>
 </html>

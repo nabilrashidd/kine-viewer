@@ -103,7 +103,7 @@ td{font-family:var(--f-mono)} th:first-child,td:first-child,th:nth-child(2),td:n
   <div class="row" style="margin-bottom:8px">
     <label class="l" for="vidSel">Video</label><select id="vidSel" class="pick"></select>
     <label class="l" for="recSel">Recording</label><select id="recSel" class="pick"></select>
-    <span class="what" style="margin:0">Each video remembers its recording, offset and fps; pick a recording while a video is shown to pair them.</span>
+    <span class="what" style="margin:0">Each video remembers its recording, offset, fps and slow-motion factor; pick a recording while a video is shown to pair them.</span>
   </div>
   <div class="vidwrap"><div class="vidbox"><video id="vid" playsinline muted></video><canvas id="ovl"></canvas></div></div>
   <canvas id="scrub" class="scrub" aria-label="Video timeline: drag to scrub, wheel to zoom, double-click to show all"></canvas>
@@ -132,8 +132,11 @@ td{font-family:var(--f-mono)} th:first-child,td:first-child,th:nth-child(2),td:n
     <button class="btn" id="b10">−10</button><button class="btn" id="b1">−1</button>
     <button class="btn" id="play">Play</button>
     <button class="btn" id="f1">+1</button><button class="btn" id="f10">+10</button>
-    <select id="speed"><option value="0.125">⅛×</option><option value="0.25" selected>¼×</option><option value="0.5">½×</option><option value="1">1×</option></select>
-    <label class="l" for="fps">fps</label><input type="number" id="fps" step="0.01" value="239.69">
+    <select id="speed" title="Playback speed of the file; real time plays a slow-motion video at the speed it was filmed"><option value="0.125">⅛×</option><option value="0.25" selected>¼×</option><option value="0.5">½×</option><option value="1">1×</option><option value="2">2×</option><option value="4">4×</option><option value="8">8×</option><option value="rt">real time</option></select>
+    <label class="l" for="fps">fps</label><input type="number" id="fps" step="0.01" value="239.69" title="Frames per second of the video file as it plays">
+    <label class="l" for="slow" title="How many times slower than real time the video plays: 1 = real time, 8 = filmed at 240 fps and played at 30 fps, 9 = 2 min of filming became an 18 min video">Slow motion ×</label><input type="number" id="slow" min="1" max="64" step="0.001" value="1" list="slowList" style="width:80px">
+    <datalist id="slowList"><option value="1"></option><option value="4"></option><option value="8"></option><option value="9"></option><option value="10"></option></datalist>
+    <button class="btn" id="slowEst" title="Video length ÷ recording length: right when the video covers the recording from start to end">≈ from lengths</button><button class="btn" id="slowUse" title="Take the speed measured from the start and end LED flashes" disabled>Use measured</button>
     <span class="l">Zoom</span><button class="btn" id="zOut">−</button><span class="tc" id="zLev">100%</span><button class="btn" id="zIn">+</button><button class="btn" id="zFit">Fit</button>
     <span class="tc" id="tc"></span>
   </div>
@@ -152,7 +155,7 @@ td{font-family:var(--f-mono)} th:first-child,td:first-child,th:nth-child(2),td:n
   </div>
   <p class="what">Keys: <span class="kbd">←</span> <span class="kbd">→</span> one frame, <span class="kbd">Shift</span>+arrows 10, <span class="kbd">space</span> play / pause, <span class="kbd">J</span> <span class="kbd">K</span> <span class="kbd">L</span> shuttle (back / stop / forward, press again for ¼ → ½ → 1 → 2×), <span class="kbd">Home</span> <span class="kbd">End</span> first / last frame, <span class="kbd">+</span> <span class="kbd">−</span> <span class="kbd">0</span> zoom the picture in / out / fit (or the mouse wheel on the picture; drag to move around when zoomed in).
     Timeline under the video: drag to scrub, mouse wheel to zoom in around the pointer (Shift+wheel pans), double-click to show the whole video; the yellow marks are where the pods' LED flashes should be, click one to jump there.
-    The LED ring is on the right pod: step to the first frame where it lights at the start and press <b>start LED flash</b>; if the LED was flashed again at the end of the recording, do the same there with <b>end LED flash</b>. Either one alone is enough to line the video up (use the end flash when the video started after the recording); with both, the page also corrects the clock difference between the camera and the pods (shown in ppm). Labels are compared with the nearest IMU and pressure event.
+    The LED ring is on the right pod: step to the first frame where it lights at the start and press <b>start LED flash</b>; if the LED was flashed again at the end of the recording, do the same there with <b>end LED flash</b>. <b>Slow motion:</b> a 240 fps video that plays at 30 fps runs 8× slower than real time (2 min filmed = 16 min of video); set <b>Slow motion ×</b> to that factor (or press <b>≈ from lengths</b>) and everything (plots, flashes, labels, tracks, report) is mapped back to real time; <b>real time</b> in the speed menu plays it at the filmed speed. With the start and end flashes the factor is measured exactly (<b>Use measured</b>). Either flash alone is enough to line the video up (use the end flash when the video started after the recording); with both, the page also corrects the clock difference between the camera and the pods (shown in ppm). Labels are compared with the nearest IMU and pressure event.
     Tap a plot to move the video there. Pressure: the toe sensor sees the push-off and its fall at toe-off, not the heel strike, so IC comes from the IMU only.
     Points: pick a kind, press <b>Add point</b> and click it on the video, then <b>Track</b>; with a point selected, a click on the video moves it at this frame (corrects a drifting track). A heel and a toe on the same foot give the video foot angle (camera side-on).</p>
 </div>
@@ -644,9 +647,12 @@ const recs=new Map();
 let feet={key:null, L:null, R:null, offR:0};
 const videos=[]; let curVid=-1;
 let offV=0, vRate=1, winS=2, podT=0;     // podT: the cursor, in "time since the left recording's start"
-/* video time <-> the shared axis: video = offV + axis·vRate. vRate is 1 until the LED flash is set
-   at both the start and the end; then it absorbs the camera / pod clock difference. */
+/* video time <-> the shared axis: video = offV + axis·vRate.
+   vRate is the video's slow-motion factor S (video seconds per real second: 1 for real time, ~8-9
+   for 240 fps slow motion played at 30 fps) until the LED flash is set at both the start and the
+   end; then it is measured, and its small difference from S is the camera / pod clock difference. */
 const v2a=vt=>(vt-offV)/vRate, a2v=x=>offV+x*vRate;
+const slowOf=v=>v&&v.slow>0?v.slow:1, slowNow=()=>slowOf(videos[curVid]);
 const labels=[];                         // {rec, video (name), side, kind, axis, vt}
 function note(s,k){ $("note").textContent=s; $("note").className="note"+(k?" "+k:""); }
 function startOf(R){ const e=R.events.find(e=>e.code===40); return e?e.t:0; }
@@ -700,7 +706,7 @@ function selectVid(i){
   vid.src=v.url; vid.defaultPlaybackRate=vid.playbackRate=+$("speed").value;
   vid.addEventListener("loadedmetadata",()=>{ v.vw=vid.videoWidth; v.vh=vid.videoHeight; if(curVid===i){ vid.currentTime=v.t; maybeAutoSync(); } },{once:true});
   $("syncMsg").textContent=v.sync||"";
-  offV=v.offV; vRate=v.rate||1; $("offV").value=offV; $("fps").value=v.fps; SC.v0=SC.v1=0; shuttleSet(0); vzReset();
+  offV=v.offV; vRate=v.rate||slowOf(v); $("offV").value=offV; $("fps").value=v.fps; $("slow").value=slowOf(v); slowUI(); SC.v0=SC.v1=0; shuttleSet(0); vzReset();
   if(v.rec!==null && recs.has(v.rec)) selectRec(v.rec);
   else { v.rec=feet.key; lists(); report(); }
   trkList(); redraw();
@@ -728,7 +734,7 @@ requestAnimationFrame(rafLoop);
    shuttle = 0 stopped, +n forward at SPEEDS[n-1], -n backward. Browsers cannot play a video
    backwards, so reverse is a chain of seeks paced by the clock (it stays real-time, at the frame
    rate the decoder can seek). */
-const SPEEDS=[0.25,0.5,1,2]; let shuttle=0, revLast=0;
+const SPEEDS=[0.25,0.5,1,2,4,8,16]; let shuttle=0, revLast=0;
 function shuttleSet(s){
   shuttle=Math.max(-SPEEDS.length,Math.min(SPEEDS.length,s));
   if(shuttle>0){ vid.playbackRate=SPEEDS[shuttle-1]; vid.play(); $("play").textContent="Pause"; }
@@ -838,21 +844,30 @@ $("zIn").onclick=()=>vzBy(1.5); $("zOut").onclick=()=>vzBy(1/1.5); $("zFit").onc
 window.addEventListener("resize",vzApply);
 $("openV").onclick=()=>$("fileV").click();
 $("fileV").onchange=e=>{ const fs=[...e.target.files]; if(!fs.length) return;
-  for(const f of fs) videos.push({name:f.name, url:URL.createObjectURL(f), offV:0, rate:1, anch:{}, fps:239.69, rec:feet.key, t:0, tracks:[]});
+  for(const f of fs) videos.push({name:f.name, url:URL.createObjectURL(f), offV:0, rate:1, slow:1, anch:{}, fps:239.69, rec:feet.key, t:0, tracks:[]});
   selectVid(videos.length-fs.length);
   note((fs.length>1?fs.length+" videos":"Video: "+fs[0].name)+", paired with "+(feet.key===null?"no recording yet":"recording "+feet.key)+". Set the fps if it is not 239.69 (iPhone 240 fps slow motion).","ok"); e.target.value=""; };
 $("vidSel").onchange=e=>{ if(e.target.value!=="") selectVid(+e.target.value); };
 $("recSel").onchange=e=>{ if(e.target.value!==""){ selectRec(e.target.value); if(curVid>=0) note(videos[curVid].name+" is now paired with recording "+e.target.value+".","ok"); } };
 $("fps").oninput=e=>{ if(curVid>=0) videos[curVid].fps=+e.target.value||240; redraw(); };
-$("play").onclick=()=>{ if(!vid.src||TRK.busy) return; if(shuttle){ shuttleSet(0); return; } if(vid.paused){ vid.playbackRate=+$("speed").value; vid.play(); $("play").textContent="Pause"; } else { vid.pause(); $("play").textContent="Play"; } };
-$("speed").onchange=()=>{ vid.playbackRate=+$("speed").value; };
+// the playback rate the speed menu asks for; "real time" = the slow-motion factor (browsers allow up to 16×)
+const playRate=()=>$("speed").value==="rt"?Math.min(16,slowNow()):+$("speed").value;
+$("play").onclick=()=>{ if(!vid.src||TRK.busy) return; if(shuttle){ shuttleSet(0); return; } if(vid.paused){ vid.playbackRate=playRate(); vid.play(); $("play").textContent="Pause"; } else { vid.pause(); $("play").textContent="Play"; } };
+$("speed").onchange=()=>{ vid.playbackRate=playRate(); };
 $("b10").onclick=()=>stepFrames(-10); $("b1").onclick=()=>stepFrames(-1); $("f1").onclick=()=>stepFrames(1); $("f10").onclick=()=>stepFrames(10);
 /* ---- video sync from the LED flashes (event 20) ----
    The pods log an LED event each time the ring flashes. Flashes less than 2 s apart are one
    flash (a burst); the first burst is the start flash, the last one (if > 5 s later) the end
-   flash. One flash fixes the offset; start + end also fix the rate (camera clock vs pod clock,
-   and any error in the video's own time base), video = offV + axis·vRate. */
-const RATE_MAX=0.005;                    // |vRate - 1| above 0.5 % is not a clock: wrong flash or wrong frame picked
+   flash. One flash fixes the offset (the rate is then the slow-motion factor S); start + end also
+   measure the rate (S times the camera / pod clock difference, and any error in the video's own
+   time base), video = offV + axis·vRate. */
+const RATE_MAX=0.005;                    // |vRate / S - 1| above 0.5 % is not a clock: wrong flash, wrong frame, or S set wrong
+const SLOW_TOL=0.2;                      // with slow motion, S may be a round guess (9 for 8.0): the automatic pairing of flashes accepts ±20 %
+const rateTol=S=>S===1?RATE_MAX:SLOW_TOL;
+// does a flash at video vt / axis x fit the anchor a, with slow-motion factor S?
+const fitsRate=(a,vt,x,S)=>Math.abs((vt-a.vt)/(x-a.x)/S-1)<=rateTol(S);
+function slowUI(){ const v=videos[curVid], A=(v&&v.anch)||{}; $("slowUse").disabled=!(A.a&&A.b);
+  $("slowUse").title=A.a&&A.b?"Set slow motion to the measured "+v.rate.toFixed(4)+"×":"Needs the start and the end LED flash"; }
 function ledEvents(rec){
   for(const s of ["R","L"]){ const F=rec[s]; if(!F) continue;
     const ev=F.R.events.filter(e=>e.code===20).sort((a,b)=>a.t-b.t); if(!ev.length) continue;
@@ -862,17 +877,45 @@ function ledEvents(rec){
   return null; }
 function syncText(v){ const A=v.anch||{}, p=[];
   if(A.a) p.push("start flash at frame "+A.a.f+" ("+A.a.how+")"); if(A.b) p.push("end flash at frame "+A.b.f+" ("+A.b.how+")");
-  if(A.a&&A.b){ const ppm=(v.rate-1)*1e6, span=A.b.x-A.a.x;
-    p.push("clock "+(ppm>=0?"+":"")+ppm.toFixed(0)+" ppm = "+(ppm*span/1000).toFixed(0)+" ms over "+span.toFixed(0)+" s"+(Math.abs(v.rate-1)>RATE_MAX?" — too large, check both flashes and the fps":"")); }
+  const S=slowOf(v);
+  if(A.a&&A.b){ const dev=v.rate/S-1, ppm=dev*1e6, span=A.b.x-A.a.x;
+    // under 0.1 % it is the clocks; more than that with slow motion, the factor set was a round guess (the mapping uses the measured one anyway)
+    if(Math.abs(dev)<=0.001||S===1&&Math.abs(dev)<=RATE_MAX) p.push((S!==1?"slow motion "+S+"×, ":"")+"clock "+(ppm>=0?"+":"")+ppm.toFixed(0)+" ppm = "+(ppm*span/1000).toFixed(0)+" ms over "+span.toFixed(0)+" s");
+    else if(S!==1&&Math.abs(dev)<=RATE_MAX) p.push("measured slow motion "+v.rate.toFixed(4)+"× (set "+S+"×; the measured one is used, Use measured keeps it)");
+    else p.push("measured "+(S===1&&v.rate<1.5?"rate ":"slow motion ")+v.rate.toFixed(4)+"×, not the "+S+"× set"
+      +(Math.abs(dev)<=SLOW_TOL||S===1&&v.rate>=1.5?" — press Use measured":" — too far off, check both flashes and the fps")); }
+  else if(S!==1) p.push("slow motion "+S+"× (as set)");
   return p.join(" · "); }
 // recompute the sync of the video on screen from its flash anchors
 function applySync(){
-  const v=videos[curVid]; if(!v) return; const A=v.anch||{};
+  const v=videos[curVid]; if(!v) return; const A=v.anch||{}, S=slowOf(v);
   if(A.a&&A.b){ vRate=(A.b.vt-A.a.vt)/(A.b.x-A.a.x); offV=A.a.vt-A.a.x*vRate; }
-  else if(A.a||A.b){ const p=A.a||A.b; vRate=1; offV=p.vt-p.x; }
-  v.offV=offV; v.rate=vRate; v.sync=syncText(v)||null; $("offV").value=offV.toFixed(3); $("syncMsg").textContent=v.sync||"";
+  else if(A.a||A.b){ const p=A.a||A.b; vRate=S; offV=p.vt-p.x*S; }
+  else vRate=S;
+  v.offV=offV; v.rate=vRate; v.sync=(A.a||A.b)?syncText(v):v.sync; $("offV").value=offV.toFixed(3); $("syncMsg").textContent=v.sync||""; slowUI();
   if(vid.src) podT=v2a(vid.currentTime); redraw(); report(); labelTable();
 }
+/* the slow-motion factor changed (typed, estimated, or taken from the flashes): with one or no flash
+   the rate follows it, keeping the frame on screen at the same recording time when nothing is set */
+function setSlow(S,why){
+  if(curVid<0) return; const v=videos[curVid]; S=Math.max(1,Math.min(64,+S||1)); const A=v.anch||{};
+  if(!(A.a||A.b)&&vid.src){ const keep=v2a(vid.currentTime); v.slow=S; vRate=S; offV=vid.currentTime-keep*S; v.offV=offV; v.rate=S; $("offV").value=offV.toFixed(3); }
+  else { v.slow=S; applySync(); }
+  $("slow").value=S; if(why) note(why,"ok");
+  if($("speed").value==="rt"&&!vid.paused) vid.playbackRate=playRate();
+  if(vid.src) podT=v2a(vid.currentTime); redraw(); report();
+}
+$("slow").onchange=e=>setSlow(e.target.value,null);
+// recording length: the longer foot, its own start to its last sample (seconds)
+function recLength(rec){ let L=0; for(const s of ["L","R"]){ const F=rec[s]; if(F) L=Math.max(L,F.R.t[F.R.N-1]-F.start); } return L; }
+$("slowEst").onclick=()=>{
+  if(!vid.duration||!isFinite(vid.duration)){ note("Open a video first.","warn"); return; }
+  const L=recLength(feet); if(!(L>1)){ note("Open the recording first: the estimate is the video's length ÷ the recording's length.","warn"); return; }
+  const S=Math.max(1,Math.round(vid.duration/L*100)/100);
+  setSlow(S,"Slow motion ≈ "+S+"× (video "+fmtVT(vid.duration,1)+" ÷ recording "+fmtVT(L,1)+"). Right if the video covers the recording from start to end; the start and end LED flashes measure it exactly.");
+};
+$("slowUse").onclick=()=>{ const v=videos[curVid]; if(!v||!(v.anch&&v.anch.a&&v.anch.b)) return;
+  setSlow(Math.round(v.rate*1e4)/1e4,"Slow motion set to the measured "+(Math.round(v.rate*1e4)/1e4)+"× (start and end LED flashes)."); };
 function setFlash(which){
   if(curVid<0||!vid.src){ note("Open a video first.","warn"); return; }
   const L=ledEvents(feet); if(!L){ note("No LED flash in the recordings (open them first).","warn"); return; }
@@ -880,9 +923,9 @@ function setFlash(which){
   if(x===null){ note("This recording has one LED flash only (at the start). Flash the LED again before stopping a recording to sync the end too.","warn"); return; }
   const v=videos[curVid], f=frameOf(vid.currentTime); v.anch=v.anch||{};
   v.anch[which]={vt:frameT(f), x, f, how:"by hand"}; applySync();
-  const bad=Math.abs(vRate-1)>RATE_MAX;
-  note("Video lined up: frame "+f+" = the "+WORD[L.side]+" pod's "+(which==="a"?"start":"end")+" LED flash. video − pods = "+offV.toFixed(3)+" s"+(v.anch.a&&v.anch.b?", clock "+((vRate-1)*1e6).toFixed(0)+" ppm":"")+"."
-    +(bad?" The two flashes disagree by more than 0.5 %: one of them is probably on the wrong flash.":""), bad?"warn":"ok");
+  const S=slowOf(v), both=v.anch.a&&v.anch.b, bad=both&&Math.abs(vRate/S-1)>RATE_MAX;
+  note("Video lined up: frame "+f+" = the "+WORD[L.side]+" pod's "+(which==="a"?"start":"end")+" LED flash. video − pods = "+offV.toFixed(3)+" s"+(both?"; "+syncText(v).split(" · ").pop():S!==1?", slow motion "+S+"×":"")+"."
+    +(bad?(Math.abs(vRate/S-1)<=SLOW_TOL||S===1&&vRate>=1.5?" The flashes give a different slow-motion factor than the one set: press Use measured.":" The two flashes disagree by far: one of them is probably on the wrong flash."):""), bad?"warn":"ok");
 }
 $("led").onclick=()=>setFlash("a"); $("ledEnd").onclick=()=>setFlash("b");
 function goFlash(which){ const m=ledMarks().find(m=>m.which===which);
@@ -890,9 +933,9 @@ function goFlash(which){ const m=ledMarks().find(m=>m.which===which);
   if(!vid.src) return; shuttleSet(0);
   // before any sync the mark is only where the flash would be with no offset: say so
   if(!(videos[curVid].anch||{})[which]&&!videos[curVid].sync) note("Not lined up yet: this is where the flash would be if the video had started with the recording. If the video started later, the flash is earlier than this mark: scrub back to it.","warn");
-  const [v0,v1]=scView(), span=Math.min(v1-v0,4); SC.v0=Math.max(0,m.vt-span/2); SC.v1=Math.min(vid.duration,SC.v0+span); scSeek(m.vt); }
+  const [v0,v1]=scView(), span=Math.min(v1-v0,4*slowNow()); SC.v0=Math.max(0,m.vt-span/2); SC.v1=Math.min(vid.duration,SC.v0+span); scSeek(m.vt); }
 $("goLedA").onclick=()=>goFlash("a"); $("goLedB").onclick=()=>goFlash("b");
-$("offV").oninput=e=>{ offV=+e.target.value||0; if(curVid>=0){ const v=videos[curVid]; v.offV=offV; v.anch={}; v.sync="offset typed in"+(vRate!==1?" (clock "+((vRate-1)*1e6).toFixed(0)+" ppm kept)":""); $("syncMsg").textContent=v.sync; } if(vid.src) podT=v2a(vid.currentTime); redraw(); report(); };
+$("offV").oninput=e=>{ offV=+e.target.value||0; if(curVid>=0){ const v=videos[curVid]; v.offV=offV; v.anch={}; v.sync="offset typed in"+(slowOf(v)!==1?", slow motion "+slowOf(v)+"×":"")+(Math.abs(vRate/slowOf(v)-1)>1e-9?" (measured rate "+vRate.toFixed(4)+"× kept)":""); $("syncMsg").textContent=v.sync; } if(vid.src) podT=v2a(vid.currentTime); redraw(); report(); };
 
 /* ---- automatic video sync: the LED flashes (event 20) in the video, start and end ----
    Coarse pass: one sample per ~1/30 s of video over the first 45 s, scoring each against the one
@@ -906,6 +949,10 @@ function ledScore(a,b){ let up=0, dn=0; for(let i=0;i<a.length;i++){ const d=b[i
 function ledThreshold(sc){ if(sc.length<8) return Infinity; const med=median(sc), mad=median(sc.map(x=>Math.abs(x-med))); return Math.max(6,med+8*(mad+0.75)); }
 function maybeAutoSync(){
   if(curVid<0||TRK.busy) return; const v=videos[curVid];
+  // a video much longer than its recording is probably slow motion: say so once, before searching
+  const len=feet.key!==null&&v.rec===feet.key?recLength(feet):0, ratio=len>1&&isFinite(vid.duration)?vid.duration/len:0;
+  if(slowOf(v)===1&&ratio>1.8&&!v.slowHinted){ v.slowHinted=true;
+    note("This video is "+ratio.toFixed(1)+"× longer than its recording: if it is slow motion (e.g. 240 fps played at 30 fps), set Slow motion × to that factor, or press ≈ from lengths, before lining it up. The LED search below assumes real time until then.","warn"); }
   if(v.autoTried||v.sync||v.rec!==feet.key||!vid.videoWidth||!ledEvents(feet)) return;
   setTimeout(autoLed,0);
 }
@@ -917,7 +964,8 @@ function maybeAutoSync(){
 const FLASH_OFF_S=3;
 const howOf=r=>r.ok?"found, "+(r.ratio>=2?"clear":"weak, check it"):"found, did not go dark again, check it";
 async function scanFlash(f0,f1,grab,what){
-  const F=fps(), stepF=Math.max(1,Math.round(F/30)), last=vid.duration?frameOf(vid.duration)-1:f1, msg=s=>{ $("syncMsg").textContent=s; };
+  // times here are real seconds: with slow motion one real second is F·S frames of the file
+  const F=fps(), RF=F*slowNow(), stepF=Math.max(1,Math.round(RF/30)), last=vid.duration?frameOf(vid.duration)-1:f1, msg=s=>{ $("syncMsg").textContent=s; };
   let prev=null, prevF=f0, sc=[], firstBad=null;
   for(let f=f0; f<=f1 && !TRK.stop; f+=stepF){
     await seekFrame(f); const g=grab();
@@ -934,7 +982,7 @@ async function scanFlash(f0,f1,grab,what){
         for(let i=0;i<at.length;i++) if(at[i]-before[i]>45){ mask.push(i); const x=i%pw, y=(i/pw)|0; if(x<x0)x0=x; if(x>x1)x1=x; if(y<y0)y0=y; if(y>y1)y1=y; }
         const ph=Math.round(at.length/pw), bw=x1-x0+1, bh=y1-y0+1, X0=Math.max(0,x0-bw), X1=Math.min(pw-1,x1+bw), Y0=Math.max(0,y0-bh), Y1=Math.min(ph-1,y1+bh);
         let ok=false;
-        for(let k=bf+Math.max(1,Math.round(F/15)); k<=Math.min(last,bf+Math.round(FLASH_OFF_S*F)) && !TRK.stop && mask.length; k+=Math.max(1,Math.round(F/15))){
+        for(let k=bf+Math.max(1,Math.round(RF/15)); k<=Math.min(last,bf+Math.round(FLASH_OFF_S*RF)) && !TRK.stop && mask.length; k+=Math.max(1,Math.round(RF/15))){
           await seekFrame(k); const gk=grab(); let back=0; for(const i of mask) if(gk[i]-before[i]<20) back++;
           if(back<0.6*mask.length) continue;
           let lit=0; for(let y=Y0;y<=Y1;y++) for(let x=X0;x<=X1;x++){ const i=y*pw+x; if(gk[i]-before[i]>45) lit++; }
@@ -960,34 +1008,41 @@ async function autoLed(){
   const back=vid.currentTime, pw=Math.min(320,vid.videoWidth), ph=Math.max(1,Math.round(vid.videoHeight*pw/vid.videoWidth));
   const cnv=document.createElement("canvas"); cnv.width=pw; cnv.height=ph; const cx=cnv.getContext("2d",{willReadFrequently:true});
   const grab=()=>{ cx.drawImage(vid,0,0,pw,ph); const d=cx.getImageData(0,0,pw,ph).data, g=new Uint8Array(pw*ph); for(let i=0,j=0;i<g.length;i++,j+=4) g[i]=(d[j]*77+d[j+1]*150+d[j+2]*29)>>8; return g; };
-  const F=fps(), last=frameOf(vid.duration)-1, prevAnch=v.anch||{};
+  const F=fps(), S=slowOf(v), RF=F*S, last=frameOf(vid.duration)-1, prevAnch=v.anch||{};   // RF: frames per real second
   v.anch={};
-  const ra=await scanFlash(Math.round(0.2*F),Math.min(last,Math.round(45*F)),grab,"start");
+  const ra=await scanFlash(Math.round(0.2*RF),Math.min(last,Math.round(45*RF)),grab,"start");
   if(ra) v.anch.a={vt:frameT(ra.f), x:L.xa, f:ra.f, how:howOf(ra), ratio:ra.ok?ra.ratio:0, ok:ra.ok};
-  let why="", dropped=null;
-  const minLen=8*Math.max(1,Math.round(F/30)), refused=[];
+  let why="", dropped=null, slowDetected=null;
+  const minLen=8*Math.max(1,Math.round(RF/30)), refused=[];
   // the end flash between f0 and f1; with fit=true a candidate that does not fit the start flash
   // (something else lit up) is refused and the search goes on after it
   const findEnd=async(f0,f1,fit)=>{
     for(let s=f0; s<f1-minLen && !TRK.stop; ){
       const rb=await scanFlash(s,f1,grab,"end"); if(!rb) return null;
       const cand={vt:frameT(rb.f), x:L.xb, f:rb.f, how:howOf(rb), ratio:rb.ok?rb.ratio:0, ok:rb.ok};
-      if(fit&&v.anch.a&&Math.abs((cand.vt-v.anch.a.vt)/(cand.x-v.anch.a.x)-1)>RATE_MAX){ refused.push(rb.f); s=cand.f+Math.max(1,Math.round(F/30)); }
+      if(fit&&v.anch.a&&!fitsRate(v.anch.a,cand.vt,cand.x,S)){ refused.push(rb.f); s=cand.f+Math.max(1,Math.round(RF/30)); }
       else return cand; }
     return null; };
   if(L.xb!==null && !TRK.stop){
-    // 1) where the start flash says it is (−4 s … +2 s)
-    if(v.anch.a){ const exp=v.anch.a.vt+(L.xb-L.xa), f0=Math.max(0,Math.round((exp-4)*F)), f1=Math.min(last,Math.round((exp+2)*F));
+    // 1) where the start flash says it is (−4 s … +2 s of real time; with slow motion also ±20 % of the span, S may be a guess)
+    if(v.anch.a){ const span=(L.xb-L.xa)*S, exp=v.anch.a.vt+span, slack=S===1?0:SLOW_TOL*span,
+        f0=Math.max(0,Math.round((exp-4*S-slack)*F)), f1=Math.min(last,Math.round((exp+2*S+slack)*F));
       if(f1-f0>minLen) v.anch.b=await findEnd(f0,f1,true); }
     /* 2) not there, or no start flash: the video often starts after the recording (the start flash
        is not in it, and what was "found" at the start was something else) -> look for the end flash
        on its own in the last 60 s. If it does not fit the start candidate, the end flash wins. */
     if(!v.anch.b && !TRK.stop){
       // every flash-like change in the window; one that fits the start flash if any, else the last one
-      const fits=c=>v.anch.a&&Math.abs((c.vt-v.anch.a.vt)/(c.x-v.anch.a.x)-1)<=RATE_MAX, all=[];
-      for(let s=Math.max(0,last-Math.round(60*F)); s<last-minLen && !TRK.stop; ){ const c=await findEnd(s,last,false); if(!c) break; all.push(c); s=c.f+Math.max(1,Math.round(F/30)); }
+      const fits=c=>v.anch.a&&fitsRate(v.anch.a,c.vt,c.x,S), all=[];
+      for(let s=Math.max(0,last-Math.round(60*RF)); s<last-minLen && !TRK.stop; ){ const c=await findEnd(s,last,false); if(!c) break; all.push(c); s=c.f+Math.max(1,Math.round(RF/30)); }
       const cand=all.find(fits)||all.filter(c=>c.ok).pop()||all[all.length-1];
-      if(cand){ if(v.anch.a&&!fits(cand)){ dropped=v.anch.a.f; delete v.anch.a; } v.anch.b=cand; } }
+      if(cand){
+        /* Slow motion not set (S = 1) but two clear flashes that are 1.5-64× further apart in the video
+           than in the recording: that is a slow-motion video, and these two flashes measure it. */
+        const r=v.anch.a?(cand.vt-v.anch.a.vt)/(cand.x-v.anch.a.x):0;
+        if(v.anch.a&&!fits(cand)&&S===1&&v.anch.a.ok&&cand.ok&&r>=1.5&&r<=64){ v.slow=Math.round(r*100)/100; slowDetected=r; $("slow").value=v.slow; }
+        else if(v.anch.a&&!fits(cand)){ dropped=v.anch.a.f; delete v.anch.a; }
+        v.anch.b=cand; } }
     if(!v.anch.b) why=TRK.stop?"stopped":"not found"+(refused.length?" (flashes at frame "+refused.join(", ")+" did not fit the start flash)":"");
   }
   TRK.busy=false; trkList();
@@ -997,6 +1052,7 @@ async function autoLed(){
     const weak=Object.values(v.anch).some(a=>a.ratio<2);
     note("Video lined up automatically: "+syncText(v)+". video − pods = "+offV.toFixed(3)+" s."
       +(L.xb!==null&&!v.anch.b?" End flash: "+why+".":"")
+      +(slowDetected!==null?" The two flashes are "+slowDetected.toFixed(3)+"× further apart in the video than in the recording: the video is in slow motion, Slow motion × is now set to "+v.slow+".":"")
       +(dropped!==null?(dropped===v.anch.b.f?" The only flash in the video is the end flash: the video started after the recording, so it is lined up on the end flash only."
         :" The flash-like change at frame "+dropped+" did not fit the end flash, so the video probably started after the recording: lined up on the end flash only."):"")+(L.xb===null?" (The recording has no end flash, so only the offset is set.)":"")
       +" If a frame is wrong, go to it on the timeline and press the LED button.",weak||(L.xb!==null&&!v.anch.b)?"warn":"ok"); }
@@ -1145,7 +1201,8 @@ function lower(T,x){ let lo=0, hi=T.length; while(lo<hi){ const m=(lo+hi)>>1; if
 let pending=false;
 function redraw(){ if(pending) return; pending=true; requestAnimationFrame(()=>{ pending=false; draw(); }); }
 function draw(){
-  $("tc").innerHTML=vid.src?"video <b>"+vid.currentTime.toFixed(3)+" s</b> · frame "+frameOf(vid.currentTime):"no video";
+  $("tc").innerHTML=vid.src?"video <b>"+vid.currentTime.toFixed(3)+" s</b> · frame "+frameOf(vid.currentTime)
+    +(vRate>1.5?" · slow motion "+vRate.toFixed(vRate===slowNow()?3:4).replace(/\.?0+$/,"")+"×: 1 frame = "+(1000/(fps()*vRate)).toFixed(2)+" ms real":""):"no video";
   $("ptime").textContent="recordings: "+podT.toFixed(3)+" s after the start";
   for(const P of panels) drawFoot(P);
   drawOverlay(); scFollow(); drawScrub();
@@ -1384,7 +1441,9 @@ function qualityChecks(rec,ST,sides,out){
     if(few.length) qc.push(["warn",act[0].toUpperCase()+act.slice(1)+": "+few.map(s=>n[s]+" "+WORD[s]).join(", ")+" strides in gait bouts; below 10 the statistics are rough."]); }
   if(!Object.keys(out.activities).length) qc.push(["bad","No gait bouts (at least 4 regular strides) were found: no metrics."]);
   const v=curVid>=0?videos[curVid]:null;
-  if(v&&v.rec===rec.key) qc.push(v.sync?[Math.abs((v.rate||1)-1)>RATE_MAX?"warn":"ok","Video "+v.name+" lined up: "+v.sync+"."]:["warn","Video "+v.name+" is not lined up with the pods yet (no LED flash found)."]);
+  if(v&&v.rec===rec.key&&slowOf(v)===1&&v.rate<1.5){ const len=recLength(rec), d=v.vw&&curVid>=0&&videos[curVid]===v?vid.duration:0;
+    if(len>1&&d/len>1.8) qc.push(["warn","Video "+v.name+" is "+(d/len).toFixed(1)+"× longer than the recording but is treated as real time: if it is slow motion, set Slow motion ×."]); }
+  if(v&&v.rec===rec.key) qc.push(v.sync?[Math.abs((v.rate||1)/slowOf(v)-1)>RATE_MAX?"warn":"ok","Video "+v.name+" lined up: "+v.sync+"."]:["warn","Video "+v.name+" is not lined up with the pods yet (no LED flash found)."]);
   return qc;
 }
 

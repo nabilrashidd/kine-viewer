@@ -55,9 +55,8 @@ body{
 button{font-family:inherit;color:inherit}
 
 /* ---------- shell ---------- */
-.app{
-  min-height:100vh;
-  min-height:100dvh;          /* iOS: 100vh is the TALL viewport, not the visible one */
+.app{min-height:100vh;min-height:100dvh}   /* iOS: 100vh is the TALL viewport, not the visible one */
+.screen{
   display:grid;
   grid-template-rows:auto minmax(0,1fr);
 }
@@ -109,13 +108,32 @@ header.bar{
 @media (max-width:900px){
   .main{grid-template-columns:minmax(0,1fr)}
 }
-/* side by side: the page is the window's height, and the 3-D column and the
-   side panel each scroll on their own */
+/* side by side: the first screen is exactly the window - the 3-D view, the
+   gait band, the plots, the pod link and the step numbers - and the rest of
+   the page (recording, LED ring, screen link, checks, simulation) is below
+   it. The 3-D view takes whatever height is left; the side panel scrolls on
+   its own if the window is very short. */
 @media (min-width:901px){
-  .app{height:100vh;height:100dvh}
-  .leftcol{min-height:0;overflow-y:auto;display:flex;flex-direction:column}
-  .leftcol .stage{flex:1 0 420px}
+  .screen{height:100vh;height:100dvh}
+  .leftcol{min-height:0;display:flex;flex-direction:column}
+  .leftcol .stage{flex:1 1 0;min-height:220px}
+  .xyz-pair{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+  .leftcol .xyz canvas{height:76px}
+  .panel section.block{padding:12px 16px}
+  .panel section.block > h2{margin-bottom:8px}
+  .panel .grid2 .cell{padding-top:7px;padding-bottom:7px}
 }
+.more{
+  display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));
+  background:var(--surface);border-top:1px solid var(--line);
+}
+.more > section.block{border-right:1px solid var(--line)}
+.more-title{
+  grid-column:1/-1;margin:0;padding:12px 16px;
+  font-family:var(--f-mono);font-size:10.5px;font-weight:600;letter-spacing:.09em;text-transform:uppercase;
+  color:var(--dim);border-bottom:1px solid var(--line);background:var(--surface-2);
+}
+.more-hint{padding:10px 16px;margin:0}
 
 /* ---------- stage ---------- */
 .stage{
@@ -361,6 +379,7 @@ section.block > h2{
 </style>
 
 <div class="app">
+  <div class="screen">
   <header class="bar">
     <div class="brand">
       <h1>Pod Gait Viewer</h1>
@@ -409,16 +428,22 @@ section.block > h2{
       </div>
 
       <div class="xyz">
+        <div class="xyz-pair">
+        <div class="xyz-pane">
         <div class="tl-head">
           <span>Acceleration x / y / z (g) &mdash; last 6 s</span>
           <span id="xyz-acc"></span>
         </div>
         <canvas id="xyz-acc-cv" aria-label="Acceleration x, y and z over the last 6 seconds"></canvas>
+        </div>
+        <div class="xyz-pane">
         <div class="tl-head">
           <span>Gyro x / y / z (&deg;/s) &mdash; last 6 s</span>
           <span id="xyz-gyr"></span>
         </div>
         <canvas id="xyz-gyr-cv" aria-label="Gyro x, y and z over the last 6 seconds"></canvas>
+        </div>
+        </div>
         <div class="legend">
           <span><i style="background:var(--ax-x)"></i>X toe</span>
           <span><i style="background:var(--ax-y)"></i>Y left</span>
@@ -432,6 +457,8 @@ section.block > h2{
       <section class="block">
         <h2>Pod link</h2>
         <button class="btn primary" id="btn-connect">Connect pod over Bluetooth</button>
+        <button class="btn" id="btn-connect2" style="margin-top:8px" disabled title="Connect the first pod, then this one">Connect the other foot</button>
+        <p class="note" id="feet-note" hidden></p>
         <div class="btn-row" style="margin-top:8px">
           <button class="btn" id="btn-zero" disabled>Zero / level</button>
           <button class="btn" id="btn-recal" disabled>Recalibrate</button>
@@ -455,7 +482,52 @@ section.block > h2{
           <code>gait_viewer.html</code> instead.
         </p>
       </section>
+      <section class="block">
+        <h2>Foot segment angles</h2>
+        <div class="angles">
+          <div class="angle">
+            <span class="lab">Dorsi + / plantar &minus;</span>
+            <span class="bar"><span class="zero"></span><span class="fill" id="bar-pitch"></span></span>
+            <span class="num" id="num-pitch">0.0&deg;</span>
+          </div>
+          <div class="angle">
+            <span class="lab">Inv + / eversion &minus;</span>
+            <span class="bar"><span class="zero"></span><span class="fill" id="bar-roll"></span></span>
+            <span class="num" id="num-roll">0.0&deg;</span>
+          </div>
+          <div class="angle">
+            <span class="lab">Int + / ext rot &minus;</span>
+            <span class="bar"><span class="zero"></span><span class="fill" id="bar-yaw"></span></span>
+            <span class="num" id="num-yaw">0.0&deg;</span>
+          </div>
+        </div>
+      </section>
+      <section class="block">
+        <h2>Step metrics</h2>
+        <div class="grid2">
+          <div class="cell"><span class="k">Cadence</span><span class="v" id="m-cadence">—<span class="u">spm</span></span></div>
+          <div class="cell"><span class="k">Contact</span><span class="v" id="m-contact">—<span class="u">ms</span></span></div>
+          <div class="cell"><span class="k">Flight</span><span class="v" id="m-flight">—<span class="u">ms</span></span></div>
+          <div class="cell"><span class="k">Toe-off rate</span><span class="v" id="m-toeoff">—<span class="u">&deg;/s</span></span></div>
+          <div class="cell"><span class="k">Contact angle</span><span class="v" id="m-contact-angle">—<span class="u">&deg;</span></span></div>
+          <div class="cell"><span class="k">Peak |a|</span><span class="v" id="m-peaka">—<span class="u">g</span></span></div>
+          <div class="cell"><span class="k">Stride</span><span class="v" id="m-stride">—<span class="u">cm</span></span></div>
+          <div class="cell"><span class="k">Steps</span><span class="v" id="m-steps">—</span></div>
+        </div>
+        <p class="note" id="odom-note" hidden>
+          Position is dead-reckoned on the pod: acceleration is integrated only
+          between foot strikes, and velocity is forced to zero at each stance.
+          Heading has no compass to hold it, so the path curves slowly. Reset it
+          whenever it wanders.
+        </p>
+      </section>
+      <p class="note more-hint">Recording, LED ring, screen link, checks, simulation and the photo poses are further down &darr;</p>
+    </aside>
+  </div>
+  </div>
 
+  <div class="more" id="more">
+    <h2 class="more-title">More &mdash; recording, LED ring, screen link, checks, simulation</h2>
       <section class="block" id="rec-block" hidden>
         <h2>Record</h2>
         <div class="ledlog" id="rec-state" style="margin-bottom:8px">not recording</div>
@@ -490,18 +562,6 @@ section.block > h2{
           video's sound both hear it.
         </p>
       </section>
-
-      <section class="block" id="link-block">
-        <h2>Screen link</h2>
-        <button class="btn" id="btn-share" aria-pressed="false" disabled>Share to other screens</button>
-        <p class="note" id="link-note">
-          iPadOS has no Web Bluetooth in any browser, so an iPad cannot talk to the
-          pod &mdash; but it can be a screen. Run <code>kinesthesia_relay.py</code> on
-          this computer, connect the pod here, switch this on, and open the address it
-          prints on the iPad.
-        </p>
-      </section>
-
       <section class="block" id="led-block">
         <h2>LED ring</h2>
         <canvas id="ledring" aria-label="Preview of the 12-LED ring"></canvas>
@@ -519,7 +579,16 @@ section.block > h2{
           pixels off the 3V3 pin can outdraw the IMU and the radio together.
         </p>
       </section>
-
+      <section class="block" id="link-block">
+        <h2>Screen link</h2>
+        <button class="btn" id="btn-share" aria-pressed="false" disabled>Share to other screens</button>
+        <p class="note" id="link-note">
+          iPadOS has no Web Bluetooth in any browser, so an iPad cannot talk to the
+          pod &mdash; but it can be a screen. Run <code>kinesthesia_relay.py</code> on
+          this computer, connect the pod here, switch this on, and open the address it
+          prints on the iPad.
+        </p>
+      </section>
       <section class="block">
         <h2>Fatigue watch</h2>
         <div class="alertbar" id="fat-alert" hidden>
@@ -542,7 +611,6 @@ section.block > h2{
           or when the foot stops being carried as high.
         </p>
       </section>
-
       <section class="block">
         <h2>Last step</h2>
         <div class="grid2">
@@ -577,7 +645,6 @@ section.block > h2{
           stored, and none is sent.
         </p>
       </section>
-
       <section class="block">
         <h2>Does this look right?</h2>
         <div class="checks" id="checks"></div>
@@ -587,7 +654,46 @@ section.block > h2{
           these say which part of the chain to distrust.
         </p>
       </section>
-
+      <section class="block">
+        <h2>Simulation</h2>
+        <div class="ctrl">
+          <div class="slider">
+            <label for="s-cadence">Cadence</label>
+            <output id="o-cadence">172 spm</output>
+            <input type="range" id="s-cadence" min="140" max="200" step="1" value="172">
+          </div>
+          <div class="slider">
+            <label for="s-speed">Playback</label>
+            <output id="o-speed">1.00&times;</output>
+            <input type="range" id="s-speed" min="10" max="100" step="5" value="100">
+          </div>
+          <div class="slider">
+            <label for="s-fatigue">Fatigue</label>
+            <output id="o-fatigue">fresh</output>
+            <input type="range" id="s-fatigue" min="0" max="100" step="1" value="0">
+          </div>
+          <div class="slider">
+            <label for="s-variation">Step-to-step variation</label>
+            <output id="o-variation">medium</output>
+            <input type="range" id="s-variation" min="0" max="100" step="1" value="45">
+          </div>
+          <div class="btn-row">
+            <button class="btn" id="btn-play">Pause</button>
+            <button class="btn" id="btn-reroll">New runner</button>
+          </div>
+          <div class="toggles">
+            <button class="toggle" id="t-axes" aria-pressed="true">Pod axes</button>
+            <button class="toggle" id="t-trail" aria-pressed="true">Pod trail</button>
+            <button class="toggle" id="t-grid" aria-pressed="true">Ground</button>
+            <button class="toggle" id="t-pos" aria-pressed="false">Dead reckoning</button>
+          </div>
+        </div>
+        <p class="note" id="sim-note">
+          Synthetic kinematics, not recorded data: a randomised runner with plausible
+          contact angle, toe-off rate and step-to-step variation. Connect a pod to drive
+          the same shoe from the real quaternion.
+        </p>
+      </section>
       <section class="block">
         <h2>Pose from a photo</h2>
         <div class="ctrl">
@@ -634,88 +740,6 @@ section.block > h2{
           estimate (about &plusmn;10&deg;): move the sliders until it matches. Drag the view as usual.
         </p>
       </section>
-
-      <section class="block">
-        <h2>Simulation</h2>
-        <div class="ctrl">
-          <div class="slider">
-            <label for="s-cadence">Cadence</label>
-            <output id="o-cadence">172 spm</output>
-            <input type="range" id="s-cadence" min="140" max="200" step="1" value="172">
-          </div>
-          <div class="slider">
-            <label for="s-speed">Playback</label>
-            <output id="o-speed">1.00&times;</output>
-            <input type="range" id="s-speed" min="10" max="100" step="5" value="100">
-          </div>
-          <div class="slider">
-            <label for="s-fatigue">Fatigue</label>
-            <output id="o-fatigue">fresh</output>
-            <input type="range" id="s-fatigue" min="0" max="100" step="1" value="0">
-          </div>
-          <div class="slider">
-            <label for="s-variation">Step-to-step variation</label>
-            <output id="o-variation">medium</output>
-            <input type="range" id="s-variation" min="0" max="100" step="1" value="45">
-          </div>
-          <div class="btn-row">
-            <button class="btn" id="btn-play">Pause</button>
-            <button class="btn" id="btn-reroll">New runner</button>
-          </div>
-          <div class="toggles">
-            <button class="toggle" id="t-axes" aria-pressed="true">Pod axes</button>
-            <button class="toggle" id="t-trail" aria-pressed="true">Pod trail</button>
-            <button class="toggle" id="t-grid" aria-pressed="true">Ground</button>
-            <button class="toggle" id="t-pos" aria-pressed="false">Dead reckoning</button>
-          </div>
-        </div>
-        <p class="note" id="sim-note">
-          Synthetic kinematics, not recorded data: a randomised runner with plausible
-          contact angle, toe-off rate and step-to-step variation. Connect a pod to drive
-          the same shoe from the real quaternion.
-        </p>
-      </section>
-      <section class="block">
-        <h2>Foot segment angles</h2>
-        <div class="angles">
-          <div class="angle">
-            <span class="lab">Dorsi + / plantar &minus;</span>
-            <span class="bar"><span class="zero"></span><span class="fill" id="bar-pitch"></span></span>
-            <span class="num" id="num-pitch">0.0&deg;</span>
-          </div>
-          <div class="angle">
-            <span class="lab">Inv + / eversion &minus;</span>
-            <span class="bar"><span class="zero"></span><span class="fill" id="bar-roll"></span></span>
-            <span class="num" id="num-roll">0.0&deg;</span>
-          </div>
-          <div class="angle">
-            <span class="lab">Int + / ext rot &minus;</span>
-            <span class="bar"><span class="zero"></span><span class="fill" id="bar-yaw"></span></span>
-            <span class="num" id="num-yaw">0.0&deg;</span>
-          </div>
-        </div>
-      </section>
-
-      <section class="block">
-        <h2>Step metrics</h2>
-        <div class="grid2">
-          <div class="cell"><span class="k">Cadence</span><span class="v" id="m-cadence">—<span class="u">spm</span></span></div>
-          <div class="cell"><span class="k">Contact</span><span class="v" id="m-contact">—<span class="u">ms</span></span></div>
-          <div class="cell"><span class="k">Flight</span><span class="v" id="m-flight">—<span class="u">ms</span></span></div>
-          <div class="cell"><span class="k">Toe-off rate</span><span class="v" id="m-toeoff">—<span class="u">&deg;/s</span></span></div>
-          <div class="cell"><span class="k">Contact angle</span><span class="v" id="m-contact-angle">—<span class="u">&deg;</span></span></div>
-          <div class="cell"><span class="k">Peak |a|</span><span class="v" id="m-peaka">—<span class="u">g</span></span></div>
-          <div class="cell"><span class="k">Stride</span><span class="v" id="m-stride">—<span class="u">cm</span></span></div>
-          <div class="cell"><span class="k">Steps</span><span class="v" id="m-steps">—</span></div>
-        </div>
-        <p class="note" id="odom-note" hidden>
-          Position is dead-reckoned on the pod: acceleration is integrated only
-          between foot strikes, and velocity is forced to zero at each stance.
-          Heading has no compass to hold it, so the path curves slowly. Reset it
-          whenever it wanders.
-        </p>
-      </section>
-
       <section class="block">
         <h2>Pod signals</h2>
         <div class="strip-wrap">
@@ -729,8 +753,6 @@ section.block > h2{
           </div>
         </div>
       </section>
-
-    </aside>
   </div>
 
   <div class="status-line" id="status">Synthetic runner &mdash; <b id="st-runner">—</b></div>
@@ -1145,7 +1167,8 @@ function render(q,pos){
   VM=viewMatrix();
   ctx.clearRect(0,0,W,H);
   drawGround();
-  const shoes = pose.on && poseShoes.length ? poseShoes : [{q,pos,tint:null}];
+  const shoes = pose.on && poseShoes.length ? poseShoes
+              : (live && liveShoes) ? liveShoes : [{q,pos,tint:null}];
   for(const s of shoes) drawShadow(s.q,s.pos);
   const bucket=[];
   for(const s of shoes){ drawMesh(shoeMesh,s.q,s.pos,bucket,s.tint); drawMesh(podMesh,s.q,s.pos,bucket); }
@@ -2017,6 +2040,7 @@ async function connect(){
         ? "Live pod data is driving the shoe, including dead-reckoned position \u2014 which drifts until the accelerometer is calibrated."
         : "Live pod data is driving the shoe's orientation. Dead reckoning is off, so the shoe rotates in place and cannot drift. Turn it on under Simulation if you want to watch the position estimate.";
     setNote("Connected to "+(bleDevice.name||"pod")+".","ok");
+    side1=sideOf(bleDevice.name)||"R"; foot2Paint();
   }catch(err){
     setNote("Could not connect: "+err.message,"bad");
   }
@@ -2037,6 +2061,8 @@ function onDisconnect(){
   el("btn-zero").disabled=true; el("btn-recal").disabled=true;
   el("rate-label").textContent="— Hz";
   setNote("Pod disconnected. Back to the synthetic runner.");
+  if(foot2.dev && foot2.dev.gatt.connected) foot2.dev.gatt.disconnect();
+  foot2Paint();
 }
 let lastPktT=0;
 function onMotion(e){
@@ -2176,9 +2202,156 @@ function paintNav(){
   el("btn-respos").disabled=!cmdChar||!hasOdom;
 }
 async function sendCmd(code){
+  if(foot2.cmd) foot2.cmd.writeValue(new Uint8Array([code])).catch(()=>{});   /* the other foot does the same */
   if(!cmdChar) return;
   try{ await cmdChar.writeValue(new Uint8Array([code])); }
   catch(err){ setNote("Command failed: "+err.message,"bad"); }
+}
+
+/* ---- the other foot: a second pod ----------------------------------------
+   The page's own pod keeps every panel (plots, steps, LEDs, Record). The
+   other pod only drives a second shoe: its orientation from the motion
+   packets and, with Dead reckoning on, its position. Blue = left, orange =
+   right (the pods advertise as Kine-Left / Kine-Right).
+   Two feet belong to one body, so the pair is held to what a body can do
+   (placeFeet): the toes turn apart by at most 40 deg, and with positions on,
+   left stays left of right, at most 40 cm apart across the walking
+   direction and at least a shoe's width (11 cm) while the feet are level -
+   down to 2 cm once one is a shoe length ahead, as runners land near the
+   midline - neither foot leads by more than max(1 m, 0.75 stride) up to
+   1.6 m, and one foot is at most 60 cm higher than the other. A correction moves both feet
+   by half, so the pair's midpoint stays where the pods put it; for height
+   only the higher foot comes down, so a planted foot stays on the ground. */
+const FEET={hip:0.18, gapMin:0.02, gapLevel:0.11, gapMax:0.40, leadMin:1.0, leadMax:1.6, liftMax:0.60, yawMax:40};
+const foot2={dev:null, side:"L", q:[1,0,0,0], p:[0,0,0], wrap:{off:[0,0,0], prev:null},
+             hasOdom:false, cmd:null, stride:0, pkts:0, rate:0, lastT:0, on:false};
+let side1="R";                         // side of the page's own pod
+let liveShoes=null;                    // [{q,pos,tint}] while two pods drive the picture
+const nudge={cm:0, deg:0};             // the latest correction placeFeet made
+function sideOf(name){ return /left/i.test(name||"") ? "L" : (/right/i.test(name||"") ? "R" : ""); }
+
+function placeFeet(L,R,stride,positions){
+  /* L, R: {q,pos} of the left and right shoe, changed in place */
+  const yl=qToEuler(L.q)[2], yr=qToEuler(R.q)[2];
+  const dyaw=((yl-yr+540)%360)-180;
+  const cyaw=clamp(dyaw,-FEET.yawMax,FEET.yawMax)-dyaw;
+  if(cyaw){ L.q=qMul(qFromAxis(0,0,1, cyaw/2*D2R),L.q); R.q=qMul(qFromAxis(0,0,1,-cyaw/2*D2R),R.q); }
+  /* the walking direction: halfway between the two toes */
+  const psi=(yr+(dyaw+cyaw)/2)*D2R, c=Math.cos(psi), s=Math.sin(psi);
+  let moved=0;
+  if(!positions){
+    /* both shoes on fixed points, hip width apart across the walking direction */
+    const h=FEET.hip/2;
+    L.pos=[-s*h, c*h, L.pos[2]]; R.pos=[s*h, -c*h, R.pos[2]];
+  }else{
+    const dx=L.pos[0]-R.pos[0], dy=L.pos[1]-R.pos[1];
+    const fwd=dx*c+dy*s, lat=-dx*s+dy*c;                 // left minus right, walker's axes
+    const lead=clamp(0.75*stride,FEET.leadMin,FEET.leadMax);
+    const cf=clamp(fwd,-lead,lead)-fwd;
+    const level=clamp(1-(Math.abs(fwd+cf)-0.25)/0.10,0,1);          // 1 while side by side, 0 a shoe length apart
+    const cl=clamp(lat,FEET.gapMin+level*(FEET.gapLevel-FEET.gapMin),FEET.gapMax)-lat;
+    const cx=cf*c-cl*s, cy=cf*s+cl*c;
+    L.pos[0]+=cx/2; L.pos[1]+=cy/2; R.pos[0]-=cx/2; R.pos[1]-=cy/2;
+    const dz=L.pos[2]-R.pos[2];
+    let cz=0;
+    if(dz>FEET.liftMax){ cz=dz-FEET.liftMax; L.pos[2]-=cz; }
+    else if(dz<-FEET.liftMax){ cz=-dz-FEET.liftMax; R.pos[2]-=cz; }
+    moved=Math.hypot(cx,cy,cz);
+  }
+  nudge.cm=moved*100; nudge.deg=Math.abs(cyaw);
+}
+
+function onMotion2(e){
+  const d=e.target.value;
+  foot2.q=qNorm([d.getInt16(0,true)/10000, d.getInt16(2,true)/10000,
+                 d.getInt16(4,true)/10000, d.getInt16(6,true)/10000]);
+  foot2.pkts++;
+  const now=performance.now();
+  if(now-foot2.lastT>1000){ foot2.rate=foot2.pkts; foot2.pkts=0; foot2.lastT=now; }
+}
+function onOdom2(e){
+  const d=e.target.value, w=foot2.wrap;
+  const raw=[d.getInt16(0,true), d.getInt16(2,true), d.getInt16(4,true)];
+  if(w.prev) for(let i=0;i<3;i++){
+    const dd=raw[i]-w.prev[i];
+    if(dd>32768) w.off[i]-=65536; else if(dd<-32768) w.off[i]+=65536;
+  }
+  w.prev=raw;
+  foot2.p=raw.map((r,i)=>(r+w.off[i])/1000);
+  foot2.stride=d.getUint16(18,true);
+}
+function feetNote(msg,tone){
+  const n=el("feet-note"); n.hidden=!msg; n.textContent=msg||"";
+  n.style.color = tone==="bad" ? "var(--bad)" : (tone==="ok" ? "var(--ok)" : "var(--muted)");
+}
+function foot2Paint(){
+  el("btn-connect2").disabled=!live && !foot2.on;
+  el("btn-connect2").textContent = foot2.on ? "Disconnect the "+(foot2.side==="L"?"left":"right")+" foot"
+                                            : "Connect the other foot";
+}
+async function connectFoot2(){
+  if(!live || !navigator.bluetooth) return;
+  try{
+    feetNote("Choose the OTHER pod (Kine-"+(side1==="L"?"Right":"Left")+") in the device picker…");
+    const dev=await navigator.bluetooth.requestDevice({filters:[{services:[SVC]}], optionalServices:[NUS]});
+    if(bleDevice && dev.id===bleDevice.id){ feetNote("That is the pod already connected. Choose the other one.","bad"); return; }
+    dev.addEventListener("gattserverdisconnected",onFoot2Disconnect);
+    const server=await dev.gatt.connect();
+    const svc=await server.getPrimaryService(SVC);
+    const motion=await svc.getCharacteristic(CHR_MOTION);
+    try{ foot2.cmd=await svc.getCharacteristic(CHR_CMD); }catch(e){ foot2.cmd=null; }
+    try{
+      const od=await svc.getCharacteristic(CHR_ODOM);
+      await od.startNotifications();
+      od.addEventListener("characteristicvaluechanged",onOdom2);
+      foot2.hasOdom=true;
+    }catch(e){ foot2.hasOdom=false; }
+    await motion.startNotifications();
+    motion.addEventListener("characteristicvaluechanged",onMotion2);
+    /* sides: from the names; a pod that does not say takes the side left over */
+    const s1=sideOf(bleDevice&&bleDevice.name), s2=sideOf(dev.name);
+    side1 = s1 || (s2==="L" ? "R" : (s2==="R" ? "L" : "R"));
+    foot2.side = (s2 && s2!==side1) ? s2 : (side1==="L" ? "R" : "L");
+    foot2.dev=dev; foot2.on=true; foot2.wrap={off:[0,0,0], prev:null}; foot2.p=[0,0,0];
+    trail.length=0;
+    foot2Paint();
+    feetNote((s2 && s2===s1 ? "Both pods say "+(s1==="L"?"left":"right")+"; drawing "+(dev.name||"the new pod")+" as the other foot. " : "")
+             +"Both feet connected. Stand with both shoes flat and side by side, then press Zero / level: it zeroes both pods.","ok");
+  }catch(err){
+    feetNote("Could not connect the other foot: "+err.message,"bad");
+  }
+}
+/* #demo2: two simulated pods through the same packet decoders, walking
+   straight but with headings 15 deg apart (two pods never agree on heading),
+   so their positions drift apart and the body limit has work to do. */
+function demoTwo(){
+  live=true; hasOdom=true; navFw=false; usePos=true; foot2.on=true; foot2.hasOdom=true;
+  side1="R"; foot2.side="L";
+  el("t-pos").setAttribute("aria-pressed","true");
+  el("chip-source").className="chip live"; el("src-label").textContent="Demo: two simulated pods";
+  setNote("Demo: two simulated pods, not real data.","bad");
+  const t0=performance.now(), pkt=(n)=>new DataView(new ArrayBuffer(n));
+  setInterval(()=>{
+    const t=(performance.now()-t0)/1000;
+    for(const [k,head] of [[0,0],[1,15]]){
+      const ph=2*Math.PI*(t/1.1+(k?0.5:0)), sw=Math.max(0,Math.sin(ph));
+      const qq=qMul(qFromAxis(0,0,1,head*D2R), qFromEuler(0,25*Math.sin(ph),0));
+      const m=pkt(20); for(let i=0;i<4;i++) m.setInt16(2*i,Math.round(qq[i]*10000),true);
+      m.setInt16(8,0,true); m.setInt16(10,0,true); m.setInt16(12,1000,true);
+      const d=1.2*t, o=pkt(20);
+      const w16=v=>((Math.round(v)%65536)+65536+32768)%65536-32768;   /* int16 mm, wrapping as the pod's does */
+      o.setInt16(0,w16(1000*d*Math.cos(head*D2R)),true);
+      o.setInt16(2,w16(1000*d*Math.sin(head*D2R)),true);
+      o.setInt16(4,Math.round(120*sw),true); o.setUint8(12,sw?0:1); o.setUint16(18,1300,true);
+      if(k){ onMotion2({target:{value:m}}); onOdom2({target:{value:o}}); }
+      else { onMotion({target:{value:m}}); onOdom({target:{value:o}}); }
+    }
+  },20);
+}
+function onFoot2Disconnect(){
+  foot2.on=false; foot2.dev=null; foot2.cmd=null; foot2.hasOdom=false; liveShoes=null;
+  foot2Paint();
+  if(live) feetNote("The other foot disconnected.","bad"); else feetNote("");
 }
 
 /* ---- camera interaction ---- */
@@ -2316,6 +2489,11 @@ el("btn-connect").addEventListener("click",()=>{
   else connect();
 });
 el("btn-zero").addEventListener("click",()=>sendCmd(1));
+if(location.hash==="#demo2") demoTwo();
+el("btn-connect2").addEventListener("click",()=>{
+  if(foot2.on && foot2.dev){ foot2.dev.gatt.disconnect(); }
+  else connectFoot2();
+});
 el("btn-recal").addEventListener("click",()=>sendCmd(2));
 el("btn-respos").addEventListener("click",()=>{ trail.length=0; sendCmd(4);
   cam.target[0]=cam.target[1]=0; cam.target[2]=0.10; odomWrap.prev=null; odomWrap.off=[0,0,0]; });
@@ -2515,6 +2693,27 @@ function frame(t){
     gyrY=liveGyr[1];
     stance = hasOdom ? odom.stance : (accMag<1.4 && Math.abs(gyrY)<60);
     el("rate-label").textContent=(liveRate||0)+" Hz";
+    if(foot2.on){
+      const positions = usePos && hasOdom && foot2.hasOdom;
+      const h=FEET.hip/2, own={q, pos:pos.slice()};
+      const other={q:foot2.q, pos: positions
+        ? [foot2.p[0], foot2.p[1], 0.11+((navFw&&podFree)?foot2.p[2]:Math.max(0,foot2.p[2]))]
+        : [0,0,0.11]};
+      /* each pod's position starts at its own zero: the feet started hip width apart */
+      const ownL = side1==="L";
+      if(positions){ own.pos[1]+=ownL?h:-h; other.pos[1]+=ownL?-h:h; }
+      const L=ownL?own:other, R=ownL?other:own;
+      placeFeet(L,R,Math.max(odom.stride||0,foot2.stride||0)/1000,positions);
+      q=own.q; pos=own.pos;
+      liveShoes=[{q:L.q,pos:L.pos,tint:FOOT_TINT.L},{q:R.q,pos:R.pos,tint:FOOT_TINT.R}];
+      const e2=qToEuler(q); yaw=e2[2];
+      if((checkTick%10)===0){
+        const k=(foot2.side==="L"?"left":"right");
+        feetNote("Two feet: this pod "+(ownL?"left":"right")+", other pod "+k+" ("+(foot2.rate||0)+" Hz). "
+                 +"Body limit: "+(nudge.deg>0.5?"toes turned back by "+nudge.deg.toFixed(0)+"°":"toes within 40°")
+                 +(positions?", positions pulled together by "+(nudge.cm>=100?(nudge.cm/100).toFixed(1)+" m":nudge.cm.toFixed(0)+" cm"):"")+".", nudge.cm>20||nudge.deg>10 ? "" : "ok");
+      }
+    }else liveShoes=null;
   }else{
     const cycleSec=120/runner.cadence;                 // one stride = two steps
     if(playing){
@@ -2601,12 +2800,15 @@ function frame(t){
 
   if(follow && live && hasOdom && usePos){
     /* follow in all three axes: in hand mode the shoe can go below the start
-       height, and a camera that only follows sideways loses it off screen */
-    const tz = navFw ? pos[2]-0.01 : 0.10;
-    const far = Math.hypot(pos[0]-cam.target[0], pos[1]-cam.target[1], tz-cam.target[2]) > 0.6;
+       height, and a camera that only follows sideways loses it off screen.
+       With two feet, follow the pair's midpoint. */
+    const fp = liveShoes ? [(liveShoes[0].pos[0]+liveShoes[1].pos[0])/2, (liveShoes[0].pos[1]+liveShoes[1].pos[1])/2,
+                            Math.min(liveShoes[0].pos[2],liveShoes[1].pos[2])] : pos;
+    const tz = navFw ? fp[2]-0.01 : 0.10;
+    const far = Math.hypot(fp[0]-cam.target[0], fp[1]-cam.target[1], tz-cam.target[2]) > 0.6;
     const k = far ? 1 : 0.15;
-    cam.target[0]+=(pos[0]-cam.target[0])*k;
-    cam.target[1]+=(pos[1]-cam.target[1])*k;
+    cam.target[0]+=(fp[0]-cam.target[0])*k;
+    cam.target[1]+=(fp[1]-cam.target[1])*k;
     cam.target[2]+=(tz-cam.target[2])*k;
   }
 

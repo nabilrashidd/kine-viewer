@@ -2219,52 +2219,74 @@ async function sendCmd(code){
    direction and at least a shoe's width (11 cm) while the feet are level -
    down to 2 cm once one is a shoe length ahead, as runners land near the
    midline - neither foot leads by more than max(1 m, 0.75 stride) up to
-   1.6 m, and one foot is at most 60 cm higher than the other. A correction moves both feet
-   by half, so the pair's midpoint stays where the pods put it; for height
-   only the higher foot comes down, so a planted foot stays on the ground. */
-const FEET={hip:0.18, gapMin:0.02, gapLevel:0.11, gapMax:0.40, leadMin:1.0, leadMax:1.6, liftMax:0.60, yawMax:40};
-const foot2={dev:null, side:"L", q:[1,0,0,0], p:[0,0,0], wrap:{off:[0,0,0], prev:null},
+   1.6 m, and a swinging foot is at most 60 cm higher than the other.
+   Only a MOVING foot is ever corrected: a foot whose gyro stayed under
+   40 deg/s and whose own position moved slower than 0.25 m/s for 0.15 s
+   is still, and a still foot is never moved or turned by the other one. If both move, the faster (the swinging foot) takes the
+   correction. The correction is held: the foot lands and stays where the
+   limit put it, until it moves again. Zero / Reset position clear it. */
+const FEET={hip:0.18, gapMin:0.02, gapLevel:0.11, gapMax:0.40, leadMin:1.0, leadMax:1.6, liftMax:0.60, yawMax:40,
+            moving:40, movingV:0.25, movingS:0.15};
+const foot2={dev:null, side:"L", q:[1,0,0,0], g:0, p:[0,0,0], wrap:{off:[0,0,0], prev:null},
              hasOdom:false, cmd:null, stride:0, pkts:0, rate:0, lastT:0, on:false};
 let side1="R";                         // side of the page's own pod
 let liveShoes=null;                    // [{q,pos,tint}] while two pods drive the picture
-const nudge={cm:0, deg:0};             // the latest correction placeFeet made
+const hold={offL:[0,0], offR:[0,0], yawL:0, yawR:0, mL:0, mR:0, vL:0, vR:0, pL:null, pR:null};   // held corrections, motion levels
+const nudge={cm:0, deg:0};             // what placeFeet holds now, in total
+function feetReset(){ hold.offL=[0,0]; hold.offR=[0,0]; hold.yawL=0; hold.yawR=0; hold.pL=hold.pR=null; }
 function sideOf(name){ return /left/i.test(name||"") ? "L" : (/right/i.test(name||"") ? "R" : ""); }
 
-function placeFeet(L,R,stride,positions){
-  /* L, R: {q,pos} of the left and right shoe, changed in place */
-  const yl=qToEuler(L.q)[2], yr=qToEuler(R.q)[2];
-  const dyaw=((yl-yr+540)%360)-180;
-  const cyaw=clamp(dyaw,-FEET.yawMax,FEET.yawMax)-dyaw;
-  if(cyaw){ L.q=qMul(qFromAxis(0,0,1, cyaw/2*D2R),L.q); R.q=qMul(qFromAxis(0,0,1,-cyaw/2*D2R),R.q); }
-  /* the walking direction: halfway between the two toes */
-  const psi=(yr+(dyaw+cyaw)/2)*D2R, c=Math.cos(psi), s=Math.sin(psi);
-  let moved=0;
+function placeFeet(L,R,stride,positions,gL,gR,dt){
+  /* L, R: {q,pos} of the left and right shoe, changed in place; gL, gR: |gyro| in deg/s */
+  const k=Math.exp(-Math.max(0,dt)/FEET.movingS);
+  hold.mL=Math.max(gL,hold.mL*k); hold.mR=Math.max(gR,hold.mR*k);
+  /* the pod's own position moving counts too (a foot can drift while its gyro is quiet) */
+  const speed=(p,prev)=>(positions && prev && dt>0) ? Math.hypot(p[0]-prev[0],p[1]-prev[1])/dt : 0;
+  hold.vL=Math.max(speed(L.pos,hold.pL),hold.vL*k); hold.vR=Math.max(speed(R.pos,hold.pR),hold.vR*k);
+  hold.pL=L.pos.slice(); hold.pR=R.pos.slice();
+  const movL=hold.mL>=FEET.moving||hold.vL>=FEET.movingV, movR=hold.mR>=FEET.moving||hold.vR>=FEET.movingV;
+  const mover = !movL&&!movR ? "" : (movL&&!movR ? "L" : (movR&&!movL ? "R"
+              : (hold.mL!==hold.mR ? (hold.mL>hold.mR?"L":"R") : (hold.vL>=hold.vR?"L":"R"))));
+  const turn=(f,deg)=>{ if(deg) f.q=qMul(qFromAxis(0,0,1,deg*D2R),f.q); };
+  turn(L,hold.yawL); turn(R,hold.yawR);
+  const heading=()=>{ const yl=qToEuler(L.q)[2], yr=qToEuler(R.q)[2]; return [yr, ((yl-yr+540)%360)-180]; };
+  let [yr,dyaw]=heading();
+  const cyaw=clamp(dyaw,-FEET.yawMax,FEET.yawMax)-dyaw;          // left minus right heading must change by this
+  if(cyaw && mover==="L"){ hold.yawL+=cyaw; turn(L,cyaw); }
+  else if(cyaw && mover==="R"){ hold.yawR-=cyaw; turn(R,-cyaw); }
+  nudge.deg=Math.abs(hold.yawL)+Math.abs(hold.yawR); nudge.cm=0;
   if(!positions){
-    /* both shoes on fixed points, hip width apart across the walking direction */
+    /* both shoes on fixed spots, hip width apart: turning one foot never moves the other */
     const h=FEET.hip/2;
-    L.pos=[-s*h, c*h, L.pos[2]]; R.pos=[s*h, -c*h, R.pos[2]];
-  }else{
+    L.pos=[0,h,L.pos[2]]; R.pos=[0,-h,R.pos[2]];
+    return;
+  }
+  L.pos[0]+=hold.offL[0]; L.pos[1]+=hold.offL[1]; R.pos[0]+=hold.offR[0]; R.pos[1]+=hold.offR[1];
+  if(mover){
+    [yr,dyaw]=heading();
+    const psi=(yr+dyaw/2)*D2R, c=Math.cos(psi), s=Math.sin(psi);   // the walking direction
     const dx=L.pos[0]-R.pos[0], dy=L.pos[1]-R.pos[1];
-    const fwd=dx*c+dy*s, lat=-dx*s+dy*c;                 // left minus right, walker's axes
+    const fwd=dx*c+dy*s, lat=-dx*s+dy*c;                            // left minus right, walker's axes
     const lead=clamp(0.75*stride,FEET.leadMin,FEET.leadMax);
     const cf=clamp(fwd,-lead,lead)-fwd;
     const level=clamp(1-(Math.abs(fwd+cf)-0.25)/0.10,0,1);          // 1 while side by side, 0 a shoe length apart
     const cl=clamp(lat,FEET.gapMin+level*(FEET.gapLevel-FEET.gapMin),FEET.gapMax)-lat;
     const cx=cf*c-cl*s, cy=cf*s+cl*c;
-    L.pos[0]+=cx/2; L.pos[1]+=cy/2; R.pos[0]-=cx/2; R.pos[1]-=cy/2;
+    if(mover==="L"){ hold.offL[0]+=cx; hold.offL[1]+=cy; L.pos[0]+=cx; L.pos[1]+=cy; }
+    else           { hold.offR[0]-=cx; hold.offR[1]-=cy; R.pos[0]-=cx; R.pos[1]-=cy; }
+    /* height is not held: each pod puts its own foot back on the ground at landing */
     const dz=L.pos[2]-R.pos[2];
-    let cz=0;
-    if(dz>FEET.liftMax){ cz=dz-FEET.liftMax; L.pos[2]-=cz; }
-    else if(dz<-FEET.liftMax){ cz=-dz-FEET.liftMax; R.pos[2]-=cz; }
-    moved=Math.hypot(cx,cy,cz);
+    if(mover==="L" && dz>FEET.liftMax) L.pos[2]-=dz-FEET.liftMax;
+    if(mover==="R" && -dz>FEET.liftMax) R.pos[2]-=-dz-FEET.liftMax;
   }
-  nudge.cm=moved*100; nudge.deg=Math.abs(cyaw);
+  nudge.cm=100*(Math.hypot(hold.offL[0],hold.offL[1])+Math.hypot(hold.offR[0],hold.offR[1]));
 }
 
 function onMotion2(e){
   const d=e.target.value;
   foot2.q=qNorm([d.getInt16(0,true)/10000, d.getInt16(2,true)/10000,
                  d.getInt16(4,true)/10000, d.getInt16(6,true)/10000]);
+  foot2.g=Math.hypot(d.getInt16(14,true), d.getInt16(16,true), d.getInt16(18,true))/10;   /* deg/s, biases removed */
   foot2.pkts++;
   const now=performance.now();
   if(now-foot2.lastT>1000){ foot2.rate=foot2.pkts; foot2.pkts=0; foot2.lastT=now; }
@@ -2312,7 +2334,7 @@ async function connectFoot2(){
     const s1=sideOf(bleDevice&&bleDevice.name), s2=sideOf(dev.name);
     side1 = s1 || (s2==="L" ? "R" : (s2==="R" ? "L" : "R"));
     foot2.side = (s2 && s2!==side1) ? s2 : (side1==="L" ? "R" : "L");
-    foot2.dev=dev; foot2.on=true; foot2.wrap={off:[0,0,0], prev:null}; foot2.p=[0,0,0];
+    foot2.dev=dev; foot2.on=true; foot2.wrap={off:[0,0,0], prev:null}; foot2.p=[0,0,0]; feetReset();
     trail.length=0;
     foot2Paint();
     feetNote((s2 && s2===s1 ? "Both pods say "+(s1==="L"?"left":"right")+"; drawing "+(dev.name||"the new pod")+" as the other foot. " : "")
@@ -2326,23 +2348,25 @@ async function connectFoot2(){
    so their positions drift apart and the body limit has work to do. */
 function demoTwo(){
   live=true; hasOdom=true; navFw=false; usePos=true; foot2.on=true; foot2.hasOdom=true;
-  side1="R"; foot2.side="L";
+  side1="R"; foot2.side="L"; feetReset();
   el("t-pos").setAttribute("aria-pressed","true");
   el("chip-source").className="chip live"; el("src-label").textContent="Demo: two simulated pods";
   setNote("Demo: two simulated pods, not real data.","bad");
   const t0=performance.now(), pkt=(n)=>new DataView(new ArrayBuffer(n));
+  const w16=v=>((Math.round(v)%65536)+65536+32768)%65536-32768;   /* int16 mm, wrapping as the pod's does */
   setInterval(()=>{
     const t=(performance.now()-t0)/1000;
     for(const [k,head] of [[0,0],[1,15]]){
-      const ph=2*Math.PI*(t/1.1+(k?0.5:0)), sw=Math.max(0,Math.sin(ph));
-      const qq=qMul(qFromAxis(0,0,1,head*D2R), qFromEuler(0,25*Math.sin(ph),0));
+      /* a stride every 1.1 s: swing in the first 40 %, then the foot stands still */
+      const u=t/1.1+(k?0.5:0), n=Math.floor(u), f=u-n, sp=Math.min(1,f/0.4), sw=f<0.4;
+      const pitch=sw?30*Math.sin(2*Math.PI*sp):0, gy=sw?30*2*Math.PI/(0.4*1.1)*Math.cos(2*Math.PI*sp):0;
+      const qq=qMul(qFromAxis(0,0,1,head*D2R), qFromEuler(0,pitch,0));
       const m=pkt(20); for(let i=0;i<4;i++) m.setInt16(2*i,Math.round(qq[i]*10000),true);
-      m.setInt16(8,0,true); m.setInt16(10,0,true); m.setInt16(12,1000,true);
-      const d=1.2*t, o=pkt(20);
-      const w16=v=>((Math.round(v)%65536)+65536+32768)%65536-32768;   /* int16 mm, wrapping as the pod's does */
+      m.setInt16(12,1000,true); m.setInt16(16,Math.round(gy*10),true);
+      const d=1.32*(n+(1-Math.cos(Math.PI*sp))/2), o=pkt(20);
       o.setInt16(0,w16(1000*d*Math.cos(head*D2R)),true);
       o.setInt16(2,w16(1000*d*Math.sin(head*D2R)),true);
-      o.setInt16(4,Math.round(120*sw),true); o.setUint8(12,sw?0:1); o.setUint16(18,1300,true);
+      o.setInt16(4,Math.round(sw?120*Math.sin(Math.PI*sp):0),true); o.setUint8(12,sw?0:1); o.setUint16(18,1320,true);
       if(k){ onMotion2({target:{value:m}}); onOdom2({target:{value:o}}); }
       else { onMotion({target:{value:m}}); onOdom({target:{value:o}}); }
     }
@@ -2488,14 +2512,14 @@ el("btn-connect").addEventListener("click",()=>{
   if(live && bleDevice && bleDevice.gatt.connected){ bleDevice.gatt.disconnect(); }
   else connect();
 });
-el("btn-zero").addEventListener("click",()=>sendCmd(1));
+el("btn-zero").addEventListener("click",()=>{ sendCmd(1); feetReset(); });
 if(location.hash==="#demo2") demoTwo();
 el("btn-connect2").addEventListener("click",()=>{
   if(foot2.on && foot2.dev){ foot2.dev.gatt.disconnect(); }
   else connectFoot2();
 });
 el("btn-recal").addEventListener("click",()=>sendCmd(2));
-el("btn-respos").addEventListener("click",()=>{ trail.length=0; sendCmd(4);
+el("btn-respos").addEventListener("click",()=>{ trail.length=0; sendCmd(4); feetReset();
   cam.target[0]=cam.target[1]=0; cam.target[2]=0.10; odomWrap.prev=null; odomWrap.off=[0,0,0]; });
 el("btn-follow").addEventListener("click",()=>{
   follow=!follow;
@@ -2703,15 +2727,17 @@ function frame(t){
       const ownL = side1==="L";
       if(positions){ own.pos[1]+=ownL?h:-h; other.pos[1]+=ownL?-h:h; }
       const L=ownL?own:other, R=ownL?other:own;
-      placeFeet(L,R,Math.max(odom.stride||0,foot2.stride||0)/1000,positions);
+      const gOwn=Math.hypot(liveGyr[0],liveGyr[1],liveGyr[2]);
+      placeFeet(L,R,Math.max(odom.stride||0,foot2.stride||0)/1000,positions,
+                ownL?gOwn:foot2.g, ownL?foot2.g:gOwn, dt);
       q=own.q; pos=own.pos;
       liveShoes=[{q:L.q,pos:L.pos,tint:FOOT_TINT.L},{q:R.q,pos:R.pos,tint:FOOT_TINT.R}];
       const e2=qToEuler(q); yaw=e2[2];
       if((checkTick%10)===0){
         const k=(foot2.side==="L"?"left":"right");
         feetNote("Two feet: this pod "+(ownL?"left":"right")+", other pod "+k+" ("+(foot2.rate||0)+" Hz). "
-                 +"Body limit: "+(nudge.deg>0.5?"toes turned back by "+nudge.deg.toFixed(0)+"°":"toes within 40°")
-                 +(positions?", positions pulled together by "+(nudge.cm>=100?(nudge.cm/100).toFixed(1)+" m":nudge.cm.toFixed(0)+" cm"):"")+".", nudge.cm>20||nudge.deg>10 ? "" : "ok");
+                 +"Body limit (moves only a moving foot): "+(nudge.deg>0.5?"toes held "+nudge.deg.toFixed(0)+"°":"toes within 40°")
+                 +(positions?", positions held "+(nudge.cm>=100?(nudge.cm/100).toFixed(1)+" m":nudge.cm.toFixed(0)+" cm"):"")+".", nudge.cm>20||nudge.deg>10 ? "" : "ok");
       }
     }else liveShoes=null;
   }else{

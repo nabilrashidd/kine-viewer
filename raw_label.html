@@ -82,7 +82,7 @@ td{font-family:var(--f-mono)} th:first-child,td:first-child,th:nth-child(2),td:n
 <header>
   <h1>Kine Raw Label</h1>
   <span class="sub">Video + raw recordings (firmware raw-r1) + gait events (landing / IC, toe-off / TO), same rules as tools/gaitseg.py.</span>
-  <span class="sub">Tested with recordings only, not yet with a video of the pods.</span>
+  <span class="sub">Tested with recordings only, not yet with a video of the pods. Body tracking (pose model) not yet tried on a full-body side video.</span>
 </header>
 
 <div class="card">
@@ -128,6 +128,29 @@ td{font-family:var(--f-mono)} th:first-child,td:first-child,th:nth-child(2),td:n
     <label class="l"><input type="checkbox" id="trail" checked> trail</label>
     <span class="tc" id="trkMsg"></span>
   </div>
+  <div class="row trk" style="margin-top:8px">
+    <span class="l">Body:</span>
+    <select id="bodyModel" title="Pose model: heavy is the most accurate and the slowest"><option value="lite">fast (lite)</option><option value="full" selected>normal (full)</option><option value="heavy">best (heavy)</option></select>
+    <label class="l" for="bodyStep">every</label><select id="bodyStep"><option value="1">frame</option><option value="2" selected>2nd frame</option><option value="4">4th frame</option><option value="8">8th frame</option></select>
+    <label class="l" for="bodyLen">for</label><select id="bodyLen" title="Real-time seconds from this frame"><option value="5">5 s</option><option value="10" selected>10 s</option><option value="30">30 s</option><option value="60">60 s</option><option value="0">the rest</option></select>
+    <button class="btn" id="bodyRun">Track body ▶</button><button class="btn" id="bodyStop" disabled>Stop</button><button class="btn" id="bodyClear" disabled>Clear</button>
+    <label class="l"><input type="checkbox" id="bodyShow" checked> skeleton</label>
+    <span class="tc" id="bodyMsg"></span>
+  </div>
+  <details class="what" id="filmHow"><summary>How to film for body tracking</summary>
+    <p>The body model needs the <b>whole runner, side-on, from a still camera</b>. Close-ups of the feet do not work (it finds the body from its whole shape).</p>
+    <ol>
+      <li><b>Tripod</b> (or a shelf), not in the hand. Phone <b>horizontal</b>, main <b>1×</b> lens (not the 0.5× wide one, it bends the picture).</li>
+      <li><b>Exactly side-on</b>: the camera looks at a right angle to the running direction, lens at <b>hip height</b> (about 1 m). Treadmill: <b>3–4 m</b> to the side, aimed at the middle of the belt. Overground: <b>5–6 m</b> from the running line, so two full strides fit in the picture.</li>
+      <li><b>Head to shoes in the picture</b> all the time, with a little room above and below. Nobody else in the picture or walking behind.</li>
+      <li><b>120 or 240 fps</b> (slow motion), bright even light, no window behind the runner. Tap and hold on the runner to lock focus and exposure; HDR video off.</li>
+      <li><b>Clothes</b>: shorts or tights rather than wide trousers, so knees and ankles show; shoes that stand out from the floor.</li>
+      <li>The leg <b>nearer the camera</b> is measured best; the far leg is partly hidden. For both legs, film once from each side (or use two phones).</li>
+      <li><b>Sync with the pods</b>: the right pod's LED ring in view at the start and the end, or 3 hard stomps at the start and the end.</li>
+      <li>Start filming, stand still 5 s, run, stand still 5 s, stop. Note the treadmill speed.</li>
+    </ol>
+    <p>Then: open the video and the recording, line them up (LED flash), go to where the running starts, pick <b>for 10 s</b> and press <b>Track body ▶</b>. The pose model runs on this computer; the video is not uploaded (the model files are downloaded once).</p>
+  </details>
   <div class="row" style="margin-top:10px">
     <button class="btn" id="b10">−10</button><button class="btn" id="b1">−1</button>
     <button class="btn" id="play">Play</button>
@@ -182,9 +205,12 @@ td{font-family:var(--f-mono)} th:first-child,td:first-child,th:nth-child(2),td:n
   </div>
   <canvas id="cyc" class="cyc"></canvas>
   <div class="tbl" id="cmpTbl" style="margin-top:10px"></div>
+  <h3>Body from the video</h3>
+  <div id="bodyTbl"></div>
   <div class="row noprint" style="margin-top:8px">
     <button class="btn" id="prt">Print / save PDF</button><button class="btn" id="jsonR">Export report JSON</button>
     <button class="btn" id="csvM">Export stride metrics CSV</button><button class="btn" id="csvT">Export tracks CSV</button>
+    <button class="btn" id="csvBodySteps" disabled>Export body at each step CSV</button><button class="btn" id="csvBody" disabled>Export body points CSV</button>
   </div>
   <details class="what" id="methods"><summary>Methods and definitions</summary>
     <p><b>Events</b>: initial contact (IC) and toe-off (TO) from the IMU, by the GAITSEG rules (tools/gaitseg.py); bouts of at least 4 regular strides. Tables use the strides of gait bouts (turning strides left out).</p>
@@ -194,7 +220,8 @@ td{font-family:var(--f-mono)} th:first-child,td:first-child,th:nth-child(2),td:n
     <p><b>Running, spring-mass model</b> (Morin et al. 2005): peak vertical force F = m g (π/2)(t<sub>f</sub>/t<sub>c</sub> + 1); centre-of-mass drop in contact Δy = F t<sub>c</sub>²/(m π²) − g t<sub>c</sub>²/8; vertical stiffness F/Δy per kg; vertical oscillation = Δy + g t<sub>f</sub>²/8 (rise in flight); vertical ratio = oscillation / step length. Flight time is measured between the feet when both are open and lined up, else estimated as stride/2 − contact.</p>
     <p><b>Loading</b>: impact = peak |a| of the pod from −30 to +50 ms around IC; braking = peak deceleration of the pod along the walking direction in the same window (a foot measure, not the body's).</p>
     <p><b>Symmetry</b>: SI = 100 (L − R) / mean(L, R), flagged above 10 %; for angles the difference L − R is shown, flagged above 5°. Balance = L / (L + R), as running watches show contact-time balance. <b>Coordination</b>: phase of the other foot's IC in each stride (ideal 180°); PCI = CV(phase) + mean |phase − 180°| / 180° × 100 (Plotnik et al. 2007), lower is better, ~2–4 % in healthy walking. <b>Variability</b>: CV = SD / mean; DFA α of the stride-time series (needs ≥ 64 strides).</p>
-    <p><b>Not derivable</b> from foot pods alone: pelvic / trunk motion, joint angles above the foot, true ground reaction forces, running power. Vertical oscillation and peak force are model estimates from contact and flight times.</p>
+    <p><b>Body from the video</b> (Track body ▶): MediaPipe Pose Landmarker on each processed frame, in this browser; the runner = the longest legs, then the nearest to the last frame; a left/right leg swap between frames is undone, and with a lined-up recording the pods name the legs. Points filtered at 10 Hz (zero-phase). Side-on angles in the picture plane: trunk lean (hips → shoulders vs vertical, forward +), hip flexion = thigh + trunk lean, knee flexion = thigh − shank, foot = heel → toe vs horizontal (toe up +), ankle dorsiflexion = foot − shank. Video landing / toe-off after Zeni et al. 2008: heel furthest ahead of / toe furthest behind the hips. Heel ahead of the hips at landing in % of leg length (hip → ankle).</p>
+    <p><b>Not derivable</b> from foot pods alone: pelvic / trunk motion, joint angles above the foot (the body tracking gives side-on estimates from video), true ground reaction forces, running power. Vertical oscillation and peak force are model estimates from contact and flight times.</p>
   </details>
 </div>
 
@@ -709,7 +736,7 @@ function selectVid(i){
   offV=v.offV; vRate=v.rate||slowOf(v); $("offV").value=offV; $("fps").value=v.fps; $("slow").value=slowOf(v); slowUI(); SC.v0=SC.v1=0; shuttleSet(0); vzReset();
   if(v.rec!==null && recs.has(v.rec)) selectRec(v.rec);
   else { v.rec=feet.key; lists(); report(); }
-  trkList(); redraw();
+  trkList(); bodyUI(); bodyMsg(v.body&&v.body.frames.size?"body tracked on "+v.body.frames.size+" frames":""); redraw();
 }
 function lists(){
   const opt=(v,t,sel)=>'<option value="'+String(v).replace(/"/g,"&quot;")+'"'+(sel?" selected":"")+'>'+t.replace(/</g,"&lt;")+'</option>';
@@ -1071,7 +1098,7 @@ function trkList(){
   const T=tracks(); if(curTrk>=T.length) curTrk=T.length-1;
   $("trkSel").innerHTML=T.length?T.map((tr,i)=>'<option value="'+i+'"'+(i===curTrk?" selected":"")+'>'+tr.name+" ("+tr.pts.size+" frames)</option>").join(""):'<option value="">no points</option>';
   $("trkSel").disabled=!T.length; $("trkFwd").disabled=$("trkBack").disabled=$("trkDel").disabled=!T.length||TRK.busy;
-  $("trkAdd").disabled=TRK.busy||curVid<0; $("trkStop").disabled=!TRK.busy;
+  $("trkAdd").disabled=TRK.busy||curVid<0; $("trkStop").disabled=!TRK.busy||BODY.busy;
 }
 $("trkSel").onchange=e=>{ curTrk=+e.target.value; redraw(); };
 $("trkAdd").onclick=()=>{ if(curVid<0) return; addMode=true; trkMsg("click the "+$("trkKind").selectedOptions[0].text.toLowerCase()+" on the video"); };
@@ -1118,11 +1145,257 @@ async function trackRun(dir){
   trkMsg(tr.name+": "+n+" frames tracked"+(n?", mean match "+(ssum/n).toFixed(2):"")+" — "+why);
 }
 $("trkFwd").onclick=()=>trackRun(1); $("trkBack").onclick=()=>trackRun(-1);
+/* ======================= BODY TRACKING (a pose model on the video) =======================
+   MediaPipe Pose Landmarker (Google, Apache-2.0) runs in this page, on this computer: the video
+   is not uploaded anywhere, only the model files are downloaded (jsDelivr, Google storage).
+   Per processed frame: the 33 body points (BlazePose) of the runner, picked among up to 3
+   people (the longest legs at the start, then the one whose hips are nearest the last frame's).
+   The legs are kept apart by continuity (a left/right swap from one frame to the next is
+   undone) and, with a lined-up recording open, named by the pods: the leg whose landings fall
+   on the left pod's landings is the left leg (the model's own left/right is unreliable side-on).
+   Needs a SIDE view: angles are measured in the picture plane.
+   - forward = the way the feet point (toe ahead of heel); pelvis = the middle of the hips
+   - trunk lean: hips -> shoulders against the vertical, forward +
+   - thigh, shank: hip -> knee, knee -> ankle against straight down, forward +
+   - hip flexion = thigh + trunk lean; knee flexion = thigh - shank;
+     foot = heel -> toe against the horizontal, toe up +; ankle dorsiflexion = foot - shank
+   - landing and toe-off from the video (Zeni et al. 2008, Gait Posture 27:710): landing = the
+     heel furthest ahead of the pelvis, toe-off = the toe furthest behind it
+   - heel ahead of the pelvis at landing, in % of leg length (hip -> ankle)
+   Points are low-pass filtered (zero-phase Butterworth, 10 Hz real time) before angles and events. */
+const BODY={busy:false, stop:false, lib:null, files:null, lm:null, kind:null, dlg:null, ver:null, ts:0, fc:10};
+const LEG={L:{h:23,k:25,a:27,he:29,t:31}, R:{h:24,k:26,a:28,he:30,t:32}};
+const legIdx=s=>[LEG[s].h,LEG[s].k,LEG[s].a,LEG[s].he,LEG[s].t];
+const MP_VERS=["1.2.3","0.10.22","0.10.14"];      // tried in order (kine_label uses 1.2.3)
+function bodyMsg(s){ $("bodyMsg").textContent=s; }
+function bodyUI(){
+  const v=curVid>=0?videos[curVid]:null, has=!!(v&&v.body&&v.body.frames.size);
+  $("bodyRun").disabled=BODY.busy||TRK.busy||curVid<0; $("bodyStop").disabled=!BODY.busy; $("bodyClear").disabled=BODY.busy||!has;
+  $("csvBody").disabled=$("csvBodySteps").disabled=!has;
+}
+async function bodyModel(kind){
+  if(BODY.lm && BODY.kind===kind) return BODY.lm;
+  if(!BODY.lib){ let err=null;
+    for(const ver of MP_VERS){ const base="https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@"+ver;
+      try{ const lib=await import(base+"/vision_bundle.mjs"); BODY.files=await lib.FilesetResolver.forVisionTasks(base+"/wasm"); BODY.lib=lib; BODY.ver=ver; break; }
+      catch(e){ err=e; } }
+    if(!BODY.lib) throw new Error("could not load the pose model library: "+(err&&err.message||err)+" (needs the internet once)"); }
+  if(BODY.lm){ try{ BODY.lm.close(); }catch(e){} BODY.lm=null; }
+  const opt=dlg=>({baseOptions:{modelAssetPath:"https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_"+kind+"/float16/1/pose_landmarker_"+kind+".task", delegate:dlg},
+    runningMode:"VIDEO", numPoses:3, minPoseDetectionConfidence:0.5, minPosePresenceConfidence:0.5, minTrackingConfidence:0.5});
+  try{ BODY.lm=await BODY.lib.PoseLandmarker.createFromOptions(BODY.files,opt("GPU")); BODY.dlg="GPU"; }
+  catch(e){ BODY.lm=await BODY.lib.PoseLandmarker.createFromOptions(BODY.files,opt("CPU")); BODY.dlg="CPU"; }
+  BODY.kind=kind; return BODY.lm;
+}
+// the runner among the people found: nearest to the last frame's hips, else the longest legs
+function pickPose(poses,prev,vw,vh){
+  if(!poses||!poses.length) return null;
+  const P=poses.map(p=>{ const a=new Float32Array(99); for(let i=0;i<33;i++){ a[3*i]=p[i].x; a[3*i+1]=p[i].y; a[3*i+2]=p[i].visibility===undefined?1:p[i].visibility; } return a; });
+  const hipM=a=>[(a[69]+a[72])/2*vw,(a[70]+a[73])/2*vh];
+  const legPx=a=>0.5*["L","R"].reduce((s,k)=>s+Math.hypot((a[3*LEG[k].h]-a[3*LEG[k].a])*vw,(a[3*LEG[k].h+1]-a[3*LEG[k].a+1])*vh),0);
+  if(prev){ const hp=hipM(prev); let best=null, bd=Infinity;
+    for(const a of P){ const h=hipM(a), d=Math.hypot(h[0]-hp[0],h[1]-hp[1]); if(d<bd){ bd=d; best=a; } }
+    if(bd<0.5*legPx(prev)) return best; }
+  return P.reduce((b,a)=>legPx(a)>legPx(b)?a:b);
+}
+// undo a left/right leg swap against the previous frame (the legs move continuously)
+function unswap(a,prev,vw,vh){
+  if(!prev) return a;
+  const L=legIdx("L"), R=legIdx("R"), d=(x,i,y,j)=>Math.hypot((x[3*i]-y[3*j])*vw,(x[3*i+1]-y[3*j+1])*vh); let keep=0, swap=0;
+  for(let k=0;k<5;k++){ keep+=d(a,L[k],prev,L[k])+d(a,R[k],prev,R[k]); swap+=d(a,L[k],prev,R[k])+d(a,R[k],prev,L[k]); }
+  if(swap<0.7*keep) for(let k=0;k<5;k++) for(let c=0;c<3;c++){ const t=a[3*L[k]+c]; a[3*L[k]+c]=a[3*R[k]+c]; a[3*R[k]+c]=t; }
+  return a;
+}
+async function bodyRun(){
+  if(BODY.busy||TRK.busy||curVid<0||!vid.videoWidth) return;
+  const v=videos[curVid], kind=$("bodyModel").value, step=+$("bodyStep").value, lenS=+$("bodyLen").value;
+  vid.pause(); $("play").textContent="Play"; shuttleSet(0); BODY.busy=TRK.busy=true; BODY.stop=false; bodyUI(); trkList();
+  let done=0, found=0;
+  try{
+    bodyMsg("loading the pose model ("+kind+") …");
+    const lm=await bodyModel(kind);
+    if(!v.body) v.body={frames:new Map(), model:kind, step};
+    v.body.model=kind; v.body.step=step;
+    const f0=frameOf(vid.currentTime), last=vid.duration?frameOf(vid.duration)-1:f0;
+    const f1=lenS>0?Math.min(last,f0+Math.round(lenS*vRate*fps())):last;
+    let prev=null; for(let k=f0-1;k>=f0-4*step&&!prev;k--) prev=v.body.frames.get(k)||null;
+    const t0=performance.now(); BODY.ts+=1000;
+    for(let f=f0; f<=f1 && !BODY.stop; f+=step){
+      await seekFrame(f); BODY.ts+=Math.max(1,1000*step/fps());
+      const res=lm.detectForVideo(vid,BODY.ts);
+      let a=pickPose(res&&res.landmarks,prev,vid.videoWidth,vid.videoHeight);
+      if(a){ a=unswap(a,prev,vid.videoWidth,vid.videoHeight); prev=a; found++; }
+      v.body.frames.set(f,a); done++;
+      if(done%4===0){ podT=v2a(vid.currentTime); redraw();
+        const rate=done/((performance.now()-t0)/1000), left=Math.max(0,Math.ceil((f1-f)/step));
+        bodyMsg("frame "+f+": "+done+" done, body on "+found+" · "+rate.toFixed(1)+" frames/s · about "+Math.ceil(left/Math.max(rate,0.01))+" s left"); }
+    }
+    bodyMsg((BODY.stop?"stopped: ":"done: ")+done+" frames, body found on "+found+" ("+kind+" model, "+(BODY.dlg||"")+", every "+(step===1?"frame":step+"th frame".replace("2th","2nd"))+")");
+  }catch(e){ bodyMsg("pose model: "+e.message); }
+  BODY.busy=TRK.busy=false; bodyUI(); trkList(); report(); redraw();
+}
+$("bodyRun").onclick=bodyRun; $("bodyStop").onclick=()=>{ BODY.stop=true; };
+$("bodyClear").onclick=()=>{ if(curVid<0||BODY.busy) return; videos[curVid].body=null; bodyMsg("body points cleared"); bodyUI(); report(); redraw(); };
+$("bodyShow").onchange=redraw;
+
+// linear fill of NaNs (ends held)
+function fillNaN(x){ const n=x.length; let last=-1;
+  for(let i=0;i<n;i++){ if(!Number.isFinite(x[i])) continue;
+    if(last<0) for(let k=0;k<i;k++) x[k]=x[i]; else for(let k=last+1;k<i;k++) x[k]=x[last]+(x[i]-x[last])*(k-last)/(i-last);
+    last=i; }
+  if(last>=0) for(let k=last+1;k<n;k++) x[k]=x[last]; return last>=0; }
+// local maxima of x: the largest within +-w samples, standing out by more than prom over +-2w
+function peaks(x,w,prom){ const out=[];
+  for(let i=1;i<x.length-1;i++){ const a=Math.max(0,i-w), b=Math.min(x.length-1,i+w); let ok=true;
+    for(let k=a;k<=b;k++) if(x[k]>x[i]||(x[k]===x[i]&&k<i)){ ok=false; break; } if(!ok) continue;
+    let lo=Infinity; for(let k=Math.max(0,i-2*w);k<=Math.min(x.length-1,i+2*w);k++) lo=Math.min(lo,x[k]);
+    if(x[i]-lo<prom) continue;
+    const den=x[i-1]-2*x[i]+x[i+1], dlt=Math.abs(den)>1e-12?Math.max(-0.5,Math.min(0.5,0.5*(x[i-1]-x[i+1])/den)):0; out.push(i+dlt); }
+  return out; }
+/* Everything the body tracking gives for the video on screen: per segment of regularly spaced
+   frames, filtered series per leg; events; which leg is which. Recomputed on demand (cheap). */
+function bodyAnalyse(){
+  const v=curVid>=0?videos[curVid]:null; if(!v||!v.body||!v.body.frames.size) return null;
+  const vw=vid.videoWidth||v.vw, vh=vid.videoHeight||v.vh; if(!vw) return null;
+  const fr=[...v.body.frames.keys()].sort((a,b)=>a-b); if(fr.length<8) return {few:true, n:fr.length};
+  const gaps=[]; for(let i=1;i<fr.length;i++) gaps.push(fr[i]-fr[i-1]); const g=Math.max(1,Math.round(median(gaps)));
+  const fs=fps()*vRate/g;                                     // processed frames per REAL second
+  const X=(a,i)=>a?a[3*i]*vw:NaN, Y=(a,i)=>a?a[3*i+1]*vh:NaN;
+  // forward direction, leg length, side-view check, visibility per leg
+  const dxs=[], legs=[], feetLen=[], vis={L:[],R:[]};
+  for(const f of fr){ const a=v.body.frames.get(f); if(!a) continue;
+    for(const s of ["L","R"]){ const L=LEG[s]; dxs.push(X(a,L.t)-X(a,L.he)); feetLen.push(Math.abs(X(a,L.t)-X(a,L.he)));
+      legs.push(Math.hypot(X(a,L.h)-X(a,L.a),Y(a,L.h)-Y(a,L.a))); vis[s].push(Math.min(a[3*L.k+2],a[3*L.a+2],a[3*L.he+2])); } }
+  if(!legs.length) return {few:true, n:0};
+  const d=median(dxs)>=0?1:-1, legLen=median(legs), sideRatio=median(feetLen)/legLen;
+  // segments of frames spaced g apart (a gap of more than 2g starts a new one)
+  const segs=[]; let cur=[fr[0]];
+  for(let i=1;i<fr.length;i++){ if(fr[i]-fr[i-1]>2*g){ segs.push(cur); cur=[]; } cur.push(fr[i]); } segs.push(cur);
+  const out={fs, g, d, legLen, sideRatio, segs:[], ev:{L:{ic:[],to:[]},R:{ic:[],to:[]}}, vis:{L:median(vis.L),R:median(vis.R)}, frames:fr.length, found:0};
+  for(const sf of segs){ if(sf.length<8) continue;
+    const f0=sf[0], n=Math.round((sf[sf.length-1]-f0)/g)+1, raw={};
+    const need=[11,12,...legIdx("L"),...legIdx("R")];
+    for(const i of need){ raw["x"+i]=new Float64Array(n).fill(NaN); raw["y"+i]=new Float64Array(n).fill(NaN); }
+    for(const f of sf){ const a=v.body.frames.get(f), k=Math.round((f-f0)/g); if(!a||k<0||k>=n) continue; out.found++;
+      for(const i of need){ raw["x"+i][k]=X(a,i); raw["y"+i][k]=Y(a,i); } }
+    let okAll=true; for(const key in raw){ if(!fillNaN(raw[key])){ okAll=false; break; } raw[key]=butterLP(raw[key],BODY.fc,fs); } if(!okAll) continue;
+    const ax=new Float64Array(n); for(let k=0;k<n;k++) ax[k]=v2a(frameT(f0+k*g));
+    const S={}, lean=new Float64Array(n), at=(i,k)=>[raw["x"+i][k],raw["y"+i][k]];
+    for(let k=0;k<n;k++){ const sx=(raw.x11[k]+raw.x12[k])/2, sy=(raw.y11[k]+raw.y12[k])/2, hx=(raw.x23[k]+raw.x24[k])/2, hy=(raw.y23[k]+raw.y24[k])/2;
+      lean[k]=Math.atan2(d*(sx-hx),hy-sy)/DEG; }
+    for(const s of ["L","R"]){ const L=LEG[s], o={heelF:new Float64Array(n), toeF:new Float64Array(n), knee:new Float64Array(n), hip:new Float64Array(n), ankle:new Float64Array(n), foot:new Float64Array(n)};
+      for(let k=0;k<n;k++){ const [hx,hy]=at(L.h,k), [kx,ky]=at(L.k,k), [axx,ay]=at(L.a,k), [ex,ey]=at(L.he,k), [tx,ty]=at(L.t,k);
+        const px=(raw.x23[k]+raw.x24[k])/2, thigh=Math.atan2(d*(kx-hx),ky-hy)/DEG, shank=Math.atan2(d*(axx-kx),ay-ky)/DEG, foot=Math.atan2(-(ty-ey),d*(tx-ex))/DEG;
+        o.heelF[k]=d*(ex-px)/legLen; o.toeF[k]=d*(tx-px)/legLen; o.knee[k]=thigh-shank; o.hip[k]=thigh+lean[k]; o.foot[k]=foot; o.ankle[k]=foot-shank; }
+      S[s]=o;
+      const w=Math.max(2,Math.round(0.2*fs)), toT=x=>{ const k0=Math.floor(x), k1=Math.min(n-1,k0+1); return ax[k0]+(ax[k1]-ax[k0])*(x-k0); };
+      out.ev[s].ic.push(...peaks(o.heelF,w,0.10).map(toT));
+      out.ev[s].to.push(...peaks(o.toeF.map(x=>-x),w,0.10).map(toT)); }
+    out.segs.push({ax, S, lean, n}); }
+  if(!out.segs.length) return {few:true, n:fr.length};
+  out.ax0=out.segs[0].ax[0]; out.ax1=out.segs[out.segs.length-1].ax[out.segs[out.segs.length-1].n-1];
+  // name the legs by the pods: which pod's landings do each leg's video landings fall on?
+  out.named="model"; out.swapped=false;
+  out.synced=!!(v.rec===feet.key && (feet.L||feet.R) && (v.offV!==0 || (v.anch&&(v.anch.a||v.anch.b))));
+  if(out.synced && feet.L && feet.R){
+    const pod=s=>feet[s].A.steps.map(st=>toAxis(s,feet[s].R.t[st[0]])).filter(x=>x>=out.ax0-0.2&&x<=out.ax1+0.2);
+    const hits=(vv,pp)=>vv.filter(x=>pp.some(p=>Math.abs(p-x)<=0.12)).length, pL=pod("L"), pR=pod("R");
+    const keep=hits(out.ev.L.ic,pL)+hits(out.ev.R.ic,pR), swap=hits(out.ev.L.ic,pR)+hits(out.ev.R.ic,pL);
+    out.podHits={keep, swap, n:out.ev.L.ic.length+out.ev.R.ic.length};
+    if(Math.max(keep,swap)>=3){ out.named="pods"; if(swap>keep){ out.swapped=true;
+      for(const sg of out.segs){ const t=sg.S.L; sg.S.L=sg.S.R; sg.S.R=t; } const t=out.ev.L; out.ev.L=out.ev.R; out.ev.R=t; } } }
+  v.body.swap=out.swapped;
+  return out;
+}
+// a series of leg s (or "lean") at axis time x: the nearest processed frame, within one frame step
+function bodyAt(B,s,key,x){ for(const sg of B.segs){ const n=sg.n; if(x<sg.ax[0]-0.75/B.fs||x>sg.ax[n-1]+0.75/B.fs) continue;
+  const k=Math.max(0,Math.min(n-1,Math.round((x-sg.ax[0])/(sg.ax[n-1]-sg.ax[0]||1)*(n-1))));
+  if(Math.abs(sg.ax[k]-x)>0.75/B.fs) return null; const arr=key==="lean"?sg.lean:sg.S[s][key]; return arr[k]; } return null; }
+function bodyMax(B,s,key,x0,x1){ let m=null; for(const sg of B.segs) for(let k=0;k<sg.n;k++){ if(sg.ax[k]<x0||sg.ax[k]>x1) continue; const v=sg.S[s][key][k]; if(m===null||v>m) m=v; } return m; }
+const nearIn=(list,x,tol)=>{ let b=null, d=Infinity; for(const v of list){ const dd=Math.abs(v-x); if(dd<d){ d=dd; b=v; } } return d<=tol?b:null; };
+/* One row per landing: with a lined-up recording, every pod landing (IMU IC) in the tracked
+   part, the video's angles at that moment and the video's own landing / toe-off next to the
+   pod's; without one, every video landing. */
+function bodySteps(B){
+  const rows=[], pct=x=>x===null?null:100*x;
+  const angles=(s,ic,to)=>({knee_ic_deg:bodyAt(B,s,"knee",ic), hip_ic_deg:bodyAt(B,s,"hip",ic), ankle_ic_deg:bodyAt(B,s,"ankle",ic), foot_ic_deg:bodyAt(B,s,"foot",ic),
+    heel_ahead_pct:pct(bodyAt(B,s,"heelF",ic)), trunk_lean_deg:bodyAt(B,"L","lean",ic), knee_peak_stance_deg:to!==null&&to>ic?bodyMax(B,s,"knee",ic,to):null});
+  if(B.synced){
+    for(const s of ["L","R"]){ const F=feet[s]; if(!F) continue; const t=F.R.t, st=F.A.steps;
+      for(let j=0;j<st.length;j++){ const ic=toAxis(s,t[st[j][0]]); if(ic<B.ax0||ic>B.ax1) continue;
+        const to=j+1<st.length?toAxis(s,t[st[j+1][1]]):null, vic=nearIn(B.ev[s].ic,ic,0.15), vto=to===null?null:nearIn(B.ev[s].to,to,0.15);
+        rows.push({foot:WORD[s], from:"pod", landing_s:ic, toe_off_s:to, video_landing_minus_pod_ms:vic===null?null:1000*(vic-ic), video_toe_off_minus_pod_ms:vto===null?null:1000*(vto-to), ...angles(s,ic,to)}); } }
+  } else {
+    for(const s of ["L","R"]) for(const ic of B.ev[s].ic){ const to=B.ev[s].to.find(x=>x>ic&&x<ic+1.2)??null;
+      rows.push({foot:WORD[s], from:"video", landing_s:ic, toe_off_s:to, video_landing_minus_pod_ms:null, video_toe_off_minus_pod_ms:null, ...angles(s,ic,to)}); }
+  }
+  return rows.sort((a,b)=>a.landing_s-b.landing_s);
+}
+const BMET=[["knee_ic_deg","Knee flexion at landing","°",1],["knee_peak_stance_deg","Peak knee flexion in stance","°",1],["hip_ic_deg","Hip flexion at landing","°",1],
+  ["ankle_ic_deg","Ankle dorsiflexion at landing","°",1],["foot_ic_deg","Foot angle at landing (toe up +)","°",1],["heel_ahead_pct","Heel ahead of the hips at landing","% leg",1],
+  ["trunk_lean_deg","Trunk lean at landing (forward +)","°",1],["video_landing_minus_pod_ms","Landing: video − pod","ms",0],["video_toe_off_minus_pod_ms","Toe-off: video − pod","ms",0]];
+function renderBody(){
+  const host=$("bodyTbl"); if(!host) return; const B=bodyAnalyse();
+  if(!B){ host.innerHTML='<p class="what">No body tracking yet: show a full-body side video and press <b>Track body ▶</b> (see <b>How to film for body tracking</b>).</p>'; return; }
+  if(B.few){ host.innerHTML='<p class="what">Body tracked on '+B.n+' frames: too few to analyse (needs at least 8 in a row).</p>'; return; }
+  const rows=bodySteps(B), msgs=[];
+  /* side-on, heel -> toe is about 28 % of leg length in the picture; looking from further front or
+     back it shrinks like cos(angle), which gives a rough angle off side-on */
+  const offDeg=Math.acos(Math.min(1,B.sideRatio/0.28))/DEG, pctF=(100*B.sideRatio).toFixed(0);
+  if(B.sideRatio<0.15) msgs.push(["bad","Not a side view: heel → toe is "+pctF+" % of leg length (side-on about 28 %), so the camera looks from the front or back. Angles and video events are not valid."]);
+  else if(B.sideRatio<0.25) msgs.push(["warn","Partly from the front or back: heel → toe is "+pctF+" % of leg length (side-on about 28 %), roughly "+offDeg.toFixed(0)+"° off side-on. Angles come out too small and the video events shift; use a side-on video for numbers."]);
+  else msgs.push(["ok","Side view: heel → toe is "+pctF+" % of leg length (side-on about 28 %)."]);
+  msgs.push([B.vis.L>0.5&&B.vis.R>0.5?"ok":"warn","Body found on "+B.found+" of "+B.frames+" processed frames ("+B.fs.toFixed(0)+" per real second). Model confidence, knee / ankle / heel: left "+B.vis.L.toFixed(2)+", right "+B.vis.R.toFixed(2)+" (the far leg is lower)."]);
+  if(B.named==="pods") msgs.push(["ok","Legs named by the pods: "+(B.swapped?"the model had left and right the other way round; swapped. ":"")+(B.swapped?B.podHits.swap:B.podHits.keep)+" of "+B.podHits.n+" video landings fall on the matching pod's landings."]);
+  else msgs.push(["warn",B.synced?"Legs named by the model only (the video landings do not fall on the pods' landings: check the sync).":"Legs named by the model only: open the recording and line the video up, then the pods name the legs and the table compares with the pods."]);
+  let h='<ul class="qc">'+msgs.map(([l,t])=>'<li class="'+l+'">'+esc(t)+'</li>').join("")+'</ul>';
+  if(rows.length){
+    h+='<table><tr><th>'+(B.synced?"at each pod landing":"at each video landing")+'</th><th>unit</th><th>left</th><th>right</th></tr>';
+    for(const [k,name,unit,dp] of BMET){ if(!B.synced&&k.startsWith("video_")) continue;
+      const cell=s=>{ const st=stat(rows.filter(r=>r.foot===WORD[s]).map(r=>r[k])); return st?fx(st.mean,dp)+" ± "+fx(st.sd,dp)+' <span style="color:var(--muted)">('+st.n+')</span>':"–"; };
+      h+='<tr><td>'+name+'</td><td>'+unit+'</td><td>'+cell("L")+'</td><td>'+cell("R")+'</td></tr>'; }
+    h+='</table>'; }
+  h+='<p class="what">Mean ± SD (count). Angles from the video, in the picture plane, so only valid side-on; the far leg is partly hidden and less sure. Video landing / toe-off: heel furthest ahead / toe furthest behind the hips (Zeni 2008), a third estimate next to the pods\' IMU and the toe sensor, not the truth. Body points filtered at '+BODY.fc+' Hz.</p>';
+  host.innerHTML=h;
+}
+function drawSkeleton(ctx,a,W,H,r,swapped){
+  const P=i=>[a[3*i]*W,a[3*i+1]*H], line=(i,j)=>{ const [x0,y0]=P(i), [x1,y1]=P(j); ctx.moveTo(x0,y0); ctx.lineTo(x1,y1); };
+  ctx.lineCap="round"; ctx.lineWidth=2.5*r; ctx.strokeStyle="rgba(230,234,241,.8)"; ctx.beginPath();
+  for(const [i,j] of [[11,12],[11,23],[12,24],[23,24],[11,13],[13,15],[12,14],[14,16],[0,11],[0,12]]) line(i,j); ctx.stroke();
+  for(const s of ["L","R"]){ const L=LEG[s], name=swapped?(s==="L"?"R":"L"):s, colr=name==="L"?C.L:C.R;
+    ctx.strokeStyle=colr; ctx.lineWidth=3*r; ctx.beginPath(); line(L.h,L.k); line(L.k,L.a); line(L.a,L.he); line(L.he,L.t); line(L.a,L.t); ctx.stroke();
+    ctx.fillStyle=colr; for(const i of legIdx(s)){ const [x,y]=P(i); ctx.beginPath(); ctx.arc(x,y,3.5*r,0,2*Math.PI); ctx.fill(); }
+    // knee flexion at this frame (unfiltered), next to the knee
+    const vw=vid.videoWidth||1, vh=vid.videoHeight||1, d=(a[3*L.t]-a[3*L.he])>=0?1:-1;
+    const th=Math.atan2(d*(a[3*L.k]-a[3*L.h])*vw,(a[3*L.k+1]-a[3*L.h+1])*vh), sh=Math.atan2(d*(a[3*L.a]-a[3*L.k])*vw,(a[3*L.a+1]-a[3*L.k+1])*vh);
+    const [kx,ky]=P(L.k); ctx.font="bold "+(11*r)+"px "+CSS.getPropertyValue("--f-mono"); ctx.fillText((name==="L"?"L ":"R ")+((th-sh)/DEG).toFixed(0)+"°",kx+8*r,ky+4*r); }
+}
+function bodyFrame(v,f){ const B=v.body; if(!B||!B.frames.size) return null; const g=Math.max(1,B.step||1);
+  for(let k=0;k<=g;k++){ const a=B.frames.get(f-k); if(a) return a; if(k&&B.frames.get(f+k)) return B.frames.get(f+k); } return null; }
+const BCOLS=["foot","from","landing_s","toe_off_s","video_landing_minus_pod_ms","video_toe_off_minus_pod_ms","knee_ic_deg","knee_peak_stance_deg","hip_ic_deg","ankle_ic_deg","foot_ic_deg","heel_ahead_pct","trunk_lean_deg"];
+$("csvBodySteps").onclick=()=>{ const B=bodyAnalyse(); if(!B||B.few){ note("No body tracking yet.","warn"); return; }
+  download("kine_body_steps.csv",csv(bodySteps(B),BCOLS)); };
+$("csvBody").onclick=()=>{ const v=curVid>=0?videos[curVid]:null; if(!v||!v.body||!v.body.frames.size){ note("No body tracking yet.","warn"); return; }
+  const vw=vid.videoWidth||v.vw, vh=vid.videoHeight||v.vh, B=bodyAnalyse(), sw=B&&!B.few&&B.swapped, rows=[];
+  const PTS=[["nose",0,0],["shoulder_l",11,12],["shoulder_r",12,11],["hip_l",23,24],["hip_r",24,23],["knee_l",25,26],["knee_r",26,25],["ankle_l",27,28],["ankle_r",28,27],["heel_l",29,30],["heel_r",30,29],["toe_l",31,32],["toe_r",32,31]];
+  for(const f of [...v.body.frames.keys()].sort((a,b)=>a-b)){ const a=v.body.frames.get(f), vt=frameT(f), ax=v2a(vt), r={video:v.name, frame:f, video_s:vt, axis_s:ax, found:a?1:0};
+    if(a) for(const [nm,i,j] of PTS){ const k=sw&&i!==0&&!nm.startsWith("shoulder")?j:i; r[nm+"_x"]=a[3*k]*vw; r[nm+"_y"]=a[3*k+1]*vh; r[nm+"_vis"]=a[3*k+2]; }
+    if(B&&!B.few) for(const s of ["L","R"]) for(const key of ["knee","hip","ankle","foot"]) r[key+"_"+s.toLowerCase()+"_deg"]=bodyAt(B,s,key,ax);
+    if(B&&!B.few) r.trunk_lean_deg=bodyAt(B,"L","lean",ax);
+    rows.push(r); }
+  const cols=["video","frame","video_s","axis_s","found",...PTS.flatMap(([n])=>[n+"_x",n+"_y",n+"_vis"]),"knee_l_deg","knee_r_deg","hip_l_deg","hip_r_deg","ankle_l_deg","ankle_r_deg","foot_l_deg","foot_r_deg","trunk_lean_deg"];
+  download("kine_body.csv",csv(rows,cols)); };
+
 /* the foot angle seen by the camera, from a heel and a toe track of one foot: the heel->toe line
    against the horizontal, toe up positive whichever way the person walks; per frame */
 function videoAngle(side){
-  const T=tracks(), h=T.find(t=>t.side===side&&t.part==="heel"), o=T.find(t=>t.side===side&&t.part==="toe"); if(!h||!o) return [];
+  const T=tracks(), h=T.find(t=>t.side===side&&t.part==="heel"), o=T.find(t=>t.side===side&&t.part==="toe");
   const vw=vid.videoWidth||1, vh=vid.videoHeight||1, out=[];
+  if(!h||!o){ const v=curVid>=0?videos[curVid]:null; if(!v||!v.body||!v.body.frames.size) return [];
+    const L=LEG[v.body.swap?(side==="L"?"R":"L"):side];
+    for(const [f,a] of v.body.frames){ if(!a) continue; const dx=(a[3*L.t]-a[3*L.he])*vw, dy=(a[3*L.t+1]-a[3*L.he+1])*vh;
+      out.push({f, axis:v2a(frameT(f)), deg:Math.atan2(-dy,Math.abs(dx))/DEG}); }
+    return out.sort((a,b)=>a.f-b.f); }
   for(const [f,ph] of h.pts){ const po=o.pts.get(f); if(!po) continue; const dx=(po.x-ph.x)*vw, dy=(po.y-ph.y)*vh;
     out.push({f, axis:v2a(frameT(f)), deg:Math.atan2(-dy,Math.abs(dx))/DEG}); }
   return out.sort((a,b)=>a.f-b.f);
@@ -1284,6 +1557,7 @@ function drawOverlay(){
   const cv=$("ovl"), [W,H,r]=sizeCv(cv), ctx=cv.getContext("2d"); ctx.clearRect(0,0,W,H);
   if(curVid<0||!vid.videoWidth) return;
   const f=frameOf(vid.currentTime), T=tracks(), trail=$("trail").checked;
+  if($("bodyShow").checked){ const v=videos[curVid], a=bodyFrame(v,f); if(a) drawSkeleton(ctx,a,W,H,r,!!(v.body&&v.body.swap)); }
   T.forEach((tr,i)=>{
     if(trail){ ctx.strokeStyle=tr.color; ctx.globalAlpha=.55; ctx.lineWidth=1.5*r; ctx.beginPath(); let pen=false;
       for(let k=f-40;k<=f;k++){ const p=tr.pts.get(k); if(!p){ pen=false; continue; } if(!pen){ ctx.moveTo(p.x*W,p.y*H); pen=true; } else ctx.lineTo(p.x*W,p.y*H); }
@@ -1455,10 +1729,10 @@ function report(){
   REP=buildReport(feet);
   for(const P of panels) P.cmp=compareAngles(P.side);
   if(!REP){ $("repTitle").textContent=""; $("kpis").innerHTML=""; $("qc").innerHTML='<li class="warn">Open recordings to get the report.</li>';
-    for(const id of ["actRep","coordTbl","boutTbl","cmpTbl"]) $(id).innerHTML=""; drawReportCharts(); return; }
+    for(const id of ["actRep","coordTbl","boutTbl","cmpTbl"]) $(id).innerHTML=""; renderBody(); drawReportCharts(); return; }
   $("repTitle").textContent="· "+REP.recording;
   renderKpis(); $("qc").innerHTML=REP.qc.map(([l,t])=>'<li class="'+l+'">'+esc(t)+'</li>').join("");
-  renderActivities(); renderCoord(); renderBouts(); renderCompare();
+  renderActivities(); renderCoord(); renderBouts(); renderCompare(); renderBody();
   const acts=Object.keys(REP.activities); if(acts.length && !acts.includes($("cycAct").value)) $("cycAct").value=acts[0];
   drawReportCharts(); redraw();
 }
@@ -1591,7 +1865,7 @@ $("csvT").onclick=()=>{ const rows=[];
     rows.push({video:v.name, recording:v.rec, track:tr.name, frame:f, video_s:vt, axis_s:(vt-v.offV)/(v.rate||1), x_px:v.vw?p.x*v.vw:null, y_px:v.vh?p.y*v.vh:null, x_norm:p.x, y_norm:p.y, ncc:p.man?"":p.s, placed:p.man?"hand":"tracked"}); } }));
   if(!rows.length){ note("No tracked points yet.","warn"); return; } download("kine_tracks.csv",csv(rows,["video","recording","track","frame","video_s","axis_s","x_norm","y_norm","x_px","y_px","ncc","placed"])); };
 window.addEventListener("resize",()=>drawReportCharts());
-lists(); layout(); trkList(); report();
+lists(); layout(); trkList(); bodyUI(); report();
 </script>
 </body>
 </html>

@@ -12,7 +12,7 @@
 :root{
   --bg:#0E1116; --surface:#161B22; --raised:#232B36; --line:#2A3340; --grid:#1E2630; --text:#E6EAF1; --muted:#8C99AB; --dim:#5F6B7C;
   --left:#4EA8FF; --right:#FF8A3D; --ok:#54DE93; --warn:#FFC24E; --bad:#FF5A5F;
-  --gyro:#5BD68A; --acc:#5BA8FF; --fsr:#E6EAF1; --ic:#FFC24E; --to:#C792EA; --stance:rgba(255,255,255,.06); --push:rgba(230,234,241,.10); --pitch:#E6EAF1; --vang:#F06FB0;
+  --gyro:#5BD68A; --acc:#5BA8FF; --x:#FF6B6B; --y:#5BD68A; --z:#5BA8FF; --fsr:#E6EAF1; --ic:#FFC24E; --to:#C792EA; --stance:rgba(255,255,255,.06); --push:rgba(230,234,241,.10); --pitch:#E6EAF1; --vang:#F06FB0;
   --f-display:"Archivo","Helvetica Neue",Helvetica,Arial,sans-serif;
   --f-body:"IBM Plex Sans","Helvetica Neue",Helvetica,Arial,sans-serif;
   --f-mono:"IBM Plex Mono","SF Mono",Menlo,Consolas,monospace;
@@ -66,8 +66,9 @@ details.what summary{cursor:pointer;color:var(--text)} details.what p{margin:6px
 @media (max-width:560px){ .two{grid-template-columns:minmax(0,1fr)} }
 .colh{font-family:var(--f-display);font-weight:600;font-size:14px;border-bottom:2px solid var(--line);padding-bottom:2px;margin:4px 0}
 .colh.L{color:var(--left);border-bottom-color:var(--left)} .colh.R{color:var(--right);border-bottom-color:var(--right)}
+.ph i{font-style:normal;margin-left:8px} .cx{color:var(--x)} .cy{color:var(--y)} .cz{color:var(--z)}
 .ph{display:flex;justify-content:space-between;font-size:12px;color:var(--muted);margin:4px 0 2px}
-canvas{display:block;width:100%;touch-action:pan-y} canvas.plot{height:120px} canvas.fsr{height:80px} canvas.bouts{height:16px}
+canvas{display:block;width:100%;touch-action:pan-y} canvas.plot{height:110px} canvas.fsr{height:80px} canvas.bouts{height:16px}
 .legend{font-size:12px;color:var(--muted);display:flex;flex-wrap:wrap;gap:4px 14px;margin-top:6px}
 .legend i{display:inline-block;width:14px;height:0;border-top:2px solid;vertical-align:middle;margin-right:5px}
 table{width:100%;border-collapse:collapse;font-size:13px}
@@ -112,10 +113,12 @@ td{font-family:var(--f-mono)} th:first-child,td:first-child,th:nth-child(2),td:n
     <select id="win"><option value="1">1 s</option><option value="2" selected>2 s</option><option value="4">4 s</option><option value="10">10 s</option><option value="30">30 s</option></select>
     <label class="l" for="flt">Display filter</label>
     <select id="flt"><option value="0" selected>raw</option><option value="30">30 Hz</option><option value="15">15 Hz</option><option value="8">8 Hz</option></select>
+    <label class="l" title="|a| on the acceleration plot, and the gyro axis the step finder uses on the gyro plot"><input type="checkbox" id="comb"> also show combined</label>
     <span class="tc" id="ptime"></span>
   </div>
   <div class="two" id="plots"></div>
-  <div class="legend"><span><i style="border-color:var(--gyro)"></i>gyro, main axis (°/s)</span><span><i style="border-color:var(--acc)"></i>|a| (g, right scale)</span>
+  <div class="legend"><span><i style="border-color:var(--x)"></i>x</span><span><i style="border-color:var(--y)"></i>y</span><span><i style="border-color:var(--z)"></i>z (sensor axes, nothing removed, same scale for both feet)</span>
+    <span id="combLeg" hidden><i style="border-color:var(--text)"></i>combined: |a| / gyro axis of the step finder</span>
     <span><i style="border-color:var(--ic);border-top-style:dashed"></i>IC (IMU)</span><span><i style="border-color:var(--to);border-top-style:dashed"></i>TO (IMU)</span>
     <span><i style="border-color:var(--to)"></i>TO (toe sensor)</span><span>shaded: stance (IMU) / push-off (sensor)</span><span><i style="border-color:#fff"></i>your labels</span>
     <span><i style="border-color:var(--pitch)"></i>foot pitch, IMU (°, toe up +)</span><span><i style="border-color:var(--vang);border-top-style:dotted"></i>foot angle, video track</span></div>
@@ -603,8 +606,9 @@ function analyseMore(R,A,side){
     cyc.push({c, e, toPct:100*(r.to-r.ic)/L, activity:r.activity}); }
   return {rows, pitch, ever, af, cyc, gn, filt:{}};
 }
-function filtered(F,fc){ const X=F.X; if(!(fc>0)) return {main:F.A.main, a:F.A.a};
-  if(!X.filt[fc]) X.filt[fc]={main:butterLP(F.A.main,fc,F.R.H.odr), a:butterLP(F.A.a,fc,F.R.H.odr)}; return X.filt[fc]; }
+function filtered(F,fc){ const X=F.X; if(!(fc>0)) return {main:F.A.main, a:F.A.a, acc:F.R.acc, g:F.R.g};
+  const lp=v=>butterLP(v,fc,F.R.H.odr);
+  if(!X.filt[fc]) X.filt[fc]={main:lp(F.A.main), a:lp(F.A.a), acc:F.R.acc.map(lp), g:F.R.g.map(lp)}; return X.filt[fc]; }
 
 const mean=v=>v.length?v.reduce((x,y)=>x+y,0)/v.length:null;
 const sd=v=>{ if(v.length<2) return null; const m=mean(v); return Math.sqrt(v.reduce((x,y)=>x+(y-m)**2,0)/(v.length-1)); };
@@ -664,7 +668,7 @@ function nccSearch(img,tpl,hw,cx,cy,rad){
 /* ======================= page ======================= */
 const $=id=>document.getElementById(id);
 const CSS=getComputedStyle(document.documentElement), col=v=>CSS.getPropertyValue(v).trim();
-const C={grid:col("--grid"), line:col("--line"), dim:col("--dim"), gyro:col("--gyro"), acc:col("--acc"), fsr:col("--fsr"), ic:col("--ic"), to:col("--to"),
+const C={bg:col("--surface"), grid:col("--grid"), line:col("--line"), dim:col("--dim"), x:col("--x"), y:col("--y"), z:col("--z"), gyro:col("--gyro"), acc:col("--acc"), fsr:col("--fsr"), ic:col("--ic"), to:col("--to"),
   stance:col("--stance"), push:col("--push"), L:col("--left"), R:col("--right"), text:col("--text"), pitch:col("--pitch"), vang:col("--vang")};
 const WORD={L:"left", R:"right"};
 /* Recordings: one per left/right pair, keyed by pairKey(). `feet` is the one on
@@ -1087,7 +1091,7 @@ async function autoLed(){
 }
 $("autoLed").onclick=()=>{ if(curVid>=0){ videos[curVid].autoTried=false; autoLed(); } };
 $("offR").oninput=e=>{ feet.offR=+e.target.value||0; redraw(); labelTable(); report(); };
-$("flt").onchange=redraw;
+$("flt").onchange=redraw; $("comb").onchange=()=>{ $("combLeg").hidden=!$("comb").checked; redraw(); };
 
 /* ---- point tracking UI ---- */
 const TCOL={"L heel":"#4EA8FF","L toe":"#9CD0FF","R heel":"#FF8A3D","R toe":"#FFC29A"};
@@ -1457,12 +1461,13 @@ function layout(){
   for(const side of ["L","R"]){ if(!feet[side]) continue;
     const c=document.createElement("div");
     c.innerHTML='<div class="colh '+side+'">'+(side==="L"?"Left":"Right")+' <span style="font-weight:400;font-size:12px;color:var(--muted)">'+feet[side].name+'</span></div>'
-      +'<canvas class="bouts"></canvas><div class="ph"><span>gyro, main axis · |a|</span><span class="v1"></span></div><canvas class="plot"></canvas>'
+      +'<canvas class="bouts"></canvas><div class="ph"><span>acceleration x / y / z (g)</span><span class="va"></span></div><canvas class="plot"></canvas>'
+      +'<div class="ph"><span>gyro x / y / z (°/s)</span><span class="vg"></span></div><canvas class="plot"></canvas>'
       +'<div class="ph"><span>toe pressure (counts)</span><span class="v2"></span></div><canvas class="fsr"></canvas>'
       +'<div class="ph"><span>foot pitch (°)</span><span class="v3"></span></div><canvas class="ang"></canvas>';
     host.appendChild(c);
     const cs=c.querySelectorAll("canvas");
-    panels.push({side, bouts:cs[0], imu:cs[1], fsr:cs[2], ang:cs[3], v1:c.querySelector(".v1"), v2:c.querySelector(".v2"), v3:c.querySelector(".v3")});
+    panels.push({side, bouts:cs[0], acc:cs[1], gyr:cs[2], fsr:cs[3], ang:cs[4], va:c.querySelector(".va"), vg:c.querySelector(".vg"), v2:c.querySelector(".v2"), v3:c.querySelector(".v3")});
     for(const cv of cs) cv.addEventListener("click",e=>{ const r=cv.getBoundingClientRect(), x=(e.clientX-r.left)/r.width;
       const t=podT-winS/2+x*winS; if(vid.src){ shuttleSet(0); vid.currentTime=Math.max(0,a2v(t)); } else { podT=t; redraw(); } });
   }
@@ -1477,10 +1482,30 @@ function draw(){
   $("tc").innerHTML=vid.src?"video <b>"+vid.currentTime.toFixed(3)+" s</b> · frame "+frameOf(vid.currentTime)
     +(vRate>1.5?" · slow motion "+vRate.toFixed(vRate===slowNow()?3:4).replace(/\.?0+$/,"")+"×: 1 frame = "+(1000/(fps()*vRate)).toFixed(2)+" ms real":""):"no video";
   $("ptime").textContent="recordings: "+podT.toFixed(3)+" s after the start";
-  for(const P of panels) drawFoot(P);
+  const rng=xyzRange(); for(const P of panels) drawFoot(P,rng);
   drawOverlay(); scFollow(); drawScrub();
 }
-function drawFoot(P){
+/* one scale per row for both feet: the smallest step that holds every sample in the window.
+   The sensor itself clips at 16 g and ~2300 deg/s per axis; 28 g is for |a|. */
+const STEPS={acc:[2,4,8,16,28], g:[125,250,500,1000,2000,2300]};
+function xyzRange(){
+  const out={}, S=panels.map(P=>{ const F=feet[P.side], t=F.R.t; return {f:filtered(F,+$("flt").value), i0:lower(t,fromAxis(P.side,podT-winS/2)), i1:Math.min(F.R.N,lower(t,fromAxis(P.side,podT+winS/2))+1)}; });
+  for(const k of ["acc","g"]){ let m=0; for(const s of S) for(const v of [...s.f[k],...($("comb").checked?[k==="acc"?s.f.a:s.f.main]:[])]) for(let i=s.i0;i<s.i1;i++) m=Math.max(m,Math.abs(v[i]));
+    out[k]=STEPS[k].find(x=>m<=x)||m; }
+  return out;
+}
+/* one signal as a line; more than 2 samples per pixel: lowest and highest of each pixel column, so
+   impact peaks survive zooming out. Broken where more than 3 samples are missing. */
+function trace(ctx,arr,n,i0,i1,X,Y,W){
+  ctx.beginPath(); let pen=false;
+  if(i1-i0<=2*W){ for(let i=i0;i<i1;i++){ if(i>i0&&n[i]-n[i-1]>4) pen=false; if(pen) ctx.lineTo(X(i),Y(arr[i])); else { ctx.moveTo(X(i),Y(arr[i])); pen=true; } } }
+  else for(let i=i0;i<i1;){ const px=Math.floor(X(i)), a=i; let lo=arr[i], hi=lo, cut=i>i0&&n[i]-n[i-1]>4;
+    for(i++;i<i1&&Math.floor(X(i))===px&&n[i]-n[i-1]<=4;i++){ if(arr[i]<lo) lo=arr[i]; if(arr[i]>hi) hi=arr[i]; }
+    if(cut||!pen) ctx.moveTo(px+.5,Y(arr[a])); else ctx.lineTo(px+.5,Y(arr[a])); pen=true;
+    ctx.lineTo(px+.5,Y(hi)); ctx.lineTo(px+.5,Y(lo)); ctx.lineTo(px+.5,Y(arr[i-1])); }
+  ctx.stroke();
+}
+function drawFoot(P,rng){
   const F=feet[P.side], R=F.R, A=F.A, t=R.t, x0=podT-winS/2, x1=podT+winS/2;
   const tA=x=>fromAxis(P.side,x), i0=Math.max(0,lower(t,tA(x0))-1), i1=Math.min(R.N,lower(t,tA(x1))+1);
   const vlines=(ctx,W,H,r)=>{
@@ -1501,24 +1526,21 @@ function drawFoot(P){
       ctx.fillStyle=colors[b.type]; ctx.fillRect(Math.max(0,a),2*r,Math.min(W,c)-Math.max(0,a),H-4*r);
       if(toAxis(P.side,b.t0)<=podT && toAxis(P.side,b.t1)>=podT) label="bout "+b.id+": "+b.type; }
     ctx.fillStyle=C.text; ctx.font=(10*r)+"px "+CSS.getPropertyValue("--f-mono"); ctx.fillText(label,4*r,H-4*r); }
-  // gyro main axis + |a|
-  { const cv=P.imu, [W,H,r]=sizeCv(cv), ctx=cv.getContext("2d"); ctx.clearRect(0,0,W,H);
-    const S=filtered(F,+$("flt").value), MAIN=S.main, ACC=S.a;
-    let gmax=200; for(let i=i0;i<i1;i++) gmax=Math.max(gmax,Math.abs(MAIN[i]));
-    let amax=3; for(let i=i0;i<i1;i++) amax=Math.max(amax,ACC[i]);
-    const X=i=>(toAxis(P.side,t[i])-x0)/winS*W, Yg=v=>H/2-v/gmax*(H/2-4*r), Ya=v=>H-3*r-v/amax*(H-8*r);
-    // stance shading (IMU IC -> next TO)
-    ctx.fillStyle=C.stance;
-    for(const row of A.rows){ const a=(toAxis(P.side,row.ic_s)-x0)/winS*W, c=(toAxis(P.side,row.to_s)-x0)/winS*W; if(c<0||a>W) continue; ctx.fillRect(a,0,c-a,H); }
-    ctx.strokeStyle=C.grid; ctx.lineWidth=1; ctx.beginPath(); ctx.moveTo(0,H/2); ctx.lineTo(W,H/2); ctx.stroke();
-    const line=(Y,arr,color)=>{ ctx.strokeStyle=color; ctx.lineWidth=1.3*r; ctx.beginPath(); let pen=false;
-      const step=Math.max(1,Math.floor((i1-i0)/(2*W)));
-      for(let i=i0;i<i1;i+=step){ const x=X(i), y=Y(arr[i]); if(!pen){ ctx.moveTo(x,y); pen=true; } else ctx.lineTo(x,y); } ctx.stroke(); };
-    line(Ya,ACC,C.acc); line(Yg,MAIN,C.gyro);
-    ctx.fillStyle=C.dim; ctx.font=(10*r)+"px "+CSS.getPropertyValue("--f-mono"); ctx.fillText("±"+gmax.toFixed(0)+" °/s",3*r,11*r); ctx.fillText(amax.toFixed(0)+" g",W-28*r,11*r);
-    vlines(ctx,W,H,r);
-    const k=Math.min(R.N-1,lower(t,tA(podT))); P.v1.textContent="gyro "+MAIN[k].toFixed(0)+" °/s · |a| "+ACC[k].toFixed(2)+" g";
-  }
+  // acceleration and gyro, x / y / z as the sensor gives them
+  { const S=filtered(F,+$("flt").value), comb=$("comb").checked, k=Math.min(R.N-1,lower(t,tA(podT))), X=i=>(toAxis(P.side,t[i])-x0)/winS*W;
+    let W;
+    for(const [cv,arrs,extra,max,unit,d,val,name] of [[P.acc,S.acc,S.a,rng.acc,"g",2,P.va,"|a|"],[P.gyr,S.g,S.main,rng.g,"°/s",0,P.vg,"step axis"]]){
+      const [w,H,r]=sizeCv(cv), ctx=cv.getContext("2d"), Y=v=>H/2-v/max*(H/2-3*r); W=w; ctx.clearRect(0,0,W,H);
+      ctx.fillStyle=C.stance;                      // stance (IMU IC -> next TO)
+      for(const row of A.rows){ const a=(toAxis(P.side,row.ic_s)-x0)/winS*W, c=(toAxis(P.side,row.to_s)-x0)/winS*W; if(c<0||a>W) continue; ctx.fillRect(a,0,c-a,H); }
+      ctx.lineWidth=1; for(const v of [-max/2,0,max/2]){ ctx.strokeStyle=v?C.grid:C.line; ctx.beginPath(); ctx.moveTo(0,Y(v)); ctx.lineTo(W,Y(v)); ctx.stroke(); }
+      if(comb){ ctx.strokeStyle=C.text; ctx.lineWidth=1*r; trace(ctx,extra,R.n,i0,i1,X,Y,W); }
+      ctx.lineWidth=1.3*r; [C.x,C.y,C.z].forEach((c,j)=>{ ctx.strokeStyle=c; trace(ctx,arrs[j],R.n,i0,i1,X,Y,W); });
+      vlines(ctx,W,H,r);
+      const lab="±"+max.toFixed(0)+" "+unit; ctx.font=(10*r)+"px "+CSS.getPropertyValue("--f-mono");
+      ctx.fillStyle=C.bg; ctx.fillRect(0,0,ctx.measureText(lab).width+6*r,14*r); ctx.fillStyle=C.dim; ctx.fillText(lab,3*r,11*r);
+      const f=v=>(v<0?"−":"+")+Math.abs(v).toFixed(d);
+      val.innerHTML=["x","y","z"].map((c,j)=>'<i class="c'+c+'">'+c+" "+f(arrs[j][k])+"</i>").join("")+(comb?"<i>"+name+" "+f(extra[k])+"</i>":""); } }
   // pressure
   { const cv=P.fsr, [W,H,r]=sizeCv(cv), ctx=cv.getContext("2d"); ctx.clearRect(0,0,W,H);
     const X=i=>(toAxis(P.side,t[i])-x0)/winS*W, Y=v=>H-3*r-v/4095*(H-6*r);

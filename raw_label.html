@@ -362,11 +362,11 @@ function parseKrec(buf){
 
 /* RhythmSteps (core.inc), sample for sample */
 function Rhythm(){
-  Object.assign(this,{lobeDps:100, minLobeS:0.10, landWinS:0.30, impactG:2.0, icOffS:0.020, ruleMaxT:2.5, ruleGap:0.45, rulePeak:0.4,
+  Object.assign(this,{lobeDps:100, minLobeS:0.10, landWinS:0.30, impactG:2.0, icOffS:0.020, slapS:0.10, ruleMaxT:2.5, ruleGap:0.45, rulePeak:0.4,
     C:[0,0,0,0,0,0], ax:[0.30,0.90,0.30], covW:0, covTick:0, sm:new Array(16).fill(0), smN:0, smI:0, smFill:0, smSum:0,
     ad:new Array(8).fill(0), dN:0, adI:0, inn:[false,false], s0:[0,0], lastNonPos:[0,0], toCand:[0,0], peak:[0,0], durEma:[0,0],
     sw:-1, impOpen:[false,false], impEnd:[0,0], impMax:[0,0], impEma:[0,0], exPk:[0,0], donePk:[0,0], exHalf:[0,0], doneHalf:[0,0], doneEnd:[0,0],
-    waitLand:false, swEnd:0, swTo:0, landBest:0, landMaxN:0, landMax:0, a1:0, a2:0, swI:0, landZc:0, hN:[0,0,0,0], hPk:[0,0,0,0], hK:0, steps:[]});
+    waitLand:false, swEnd:0, swTo:0, landBest:0, landMaxN:0, landMax:0, a1:0, a2:0, swI:0, landZc:0, slapOn:false, hN:[0,0,0,0], hPk:[0,0,0,0], hK:0, steps:[]});
 }
 Rhythm.med3=(a,b,c)=>a>b?(b>c?b:(a>c?c:a)):(a>c?a:(b>c?c:b));
 Rhythm.med4=v=>{ const s=v.slice().sort((x,y)=>x-y); return 0.5*(s[1]+s[2]); };
@@ -390,7 +390,7 @@ Rhythm.prototype.update=function(n,fs,w,a){
   const m=n-this.dN;
   if(this.covW<fs) return;
   if(this.waitLand){
-    if(!this.landZc && (this.swI?-p:p)<=0) this.landZc=m;
+    if(!this.landZc && (this.swI?-p:p)<=0){ this.landZc=m; this.slapOn=true; }
     if(this.a1>this.impactG && this.a1>=this.a2 && this.a1>=aNow) this.landBest=m-1;
     if(aNow>this.landMax){ this.landMax=aNow; this.landMaxN=m; }
     this.a2=this.a1; this.a1=aNow;
@@ -400,6 +400,8 @@ Rhythm.prototype.update=function(n,fs,w,a){
     if(aNow>this.impMax[i]) this.impMax[i]=aNow;
     if(m>=this.impEnd[i]){ this.impOpen[i]=false; this.impEma[i]=this.impEma[i]>0?this.impEma[i]+0.2*(this.impMax[i]-this.impEma[i]):this.impMax[i]; }
   }
+  // the foot slap turns the foot like the push-off does: the push-off starts afresh once the slap is over (core.inc)
+  if(this.slapOn && (m-this.landZc)>=this.slapS*fs){ this.slapOn=false; this.exPk[1-this.swI]=0; this.exHalf[1-this.swI]=0; }
   for(let i=0;i<2;i++){ const q=i?-p:p;
     if(q>0){ if(q>this.exPk[i]){ this.exPk[i]=q; this.exHalf[i]=0; } else if(!this.exHalf[i] && q<=0.5*this.exPk[i]) this.exHalf[i]=m; }
     else if(this.exPk[i]>0){ this.donePk[i]=this.exPk[i]; this.doneHalf[i]=this.exHalf[i]?this.exHalf[i]:m; this.doneEnd[i]=m; this.exPk[i]=0; this.exHalf[i]=0; }
@@ -436,7 +438,7 @@ Rhythm.prototype.swing=function(i,m,fs){
   else { this.hN=this.hN.slice(1).concat([c]); this.hPk=this.hPk.slice(1).concat([this.peak[i]]); }
   if(this.waitLand){ this.waitLand=false; this.emit(this.landN(m,fs)); }
   this.waitLand=true; this.swEnd=m; this.swTo=this.toCand[i]; this.landBest=0; this.landMax=0; this.landMaxN=m; this.a1=this.a2=0;
-  this.swI=i; this.landZc=0;
+  this.swI=i; this.landZc=0; this.slapOn=false;
 };
 /* landing: the gyro's zero crossing after the swing + icOffS; without one, the impact rule (core.inc landN) */
 Rhythm.prototype.landN=function(m,fs){
